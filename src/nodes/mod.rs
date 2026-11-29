@@ -1,8 +1,11 @@
 //! Shared node components and public construction/editing entry points.
+pub mod multiplex;
 mod operation;
 pub use operation::Operation;
 mod editing;
-pub use editing::{autofill_next_param, set_node_name, update_node_observation_colors};
+pub use editing::{
+    autofill_next_param, create_node, set_node_name, update_node_observation_colors,
+};
 mod interaction;
 pub use interaction::{on_background_click, on_node_click, open_node_inspection};
 
@@ -52,7 +55,7 @@ pub struct AutofillNextParam {
     pub linked_node: Entity,
 }
 
-#[derive(Event)]
+#[derive(Event, Clone)]
 pub struct SetNodeName {
     pub entity: Entity,
     pub name: String,

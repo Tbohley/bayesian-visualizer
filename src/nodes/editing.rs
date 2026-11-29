@@ -60,7 +60,10 @@ pub fn set_node_name(
     plates: Query<&Plate, Without<PlateDraft>>,
     inference_results: Option<Res<InferenceResultResource>>,
 ) {
-    if graph_change_requires_confirmation(&mut commands, inference_results.as_deref(), None) {
+    if graph_change_requires_confirmation(&mut commands, inference_results.as_deref(), None, {
+        let edit = event.event().clone();
+        move |world| world.trigger(edit)
+    }) {
         return;
     }
     let name = event
@@ -204,5 +207,25 @@ pub fn update_node_observation_colors(
                 }
             }
         }
+    }
+}
+
+/// Place a saved toolbar drop after the user confirms discarding inference.
+pub fn create_node(
+    In((kind, loc)): In<(NodeType, Vec3)>,
+    mut commands: Commands,
+    nodes: Query<&GraphNode>,
+    meshes: ResMut<Assets<Mesh>>,
+    materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let mut id = 1;
+    while nodes.iter().any(|node| node.0 == id) {
+        id += 1;
+    }
+    match kind {
+        NodeType::Random => new_random(&mut commands, loc, id, meshes, materials),
+        NodeType::Compute => new_compute(&mut commands, loc, id, meshes, materials),
+        NodeType::Scalar => new_scalar(&mut commands, loc, id, meshes, materials),
+        NodeType::Vector => new_vector(&mut commands, loc, id, meshes, materials),
     }
 }

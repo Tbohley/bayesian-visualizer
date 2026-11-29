@@ -4,7 +4,8 @@ use crate::bevy_to_fugue::*;
 use crate::data_vis::{CloseHistogramPanel, PlateIndexSelections, SampleSelections};
 use std::sync::atomic::Ordering;
 
-const GRAPH_CHANGE_WARNING: &str = "Changing the graph will remove all results from the last inference run and require recompilation.";
+const GRAPH_CHANGE_WARNING: &str =
+    "Entering edit mode will stop inference and delete all inference draws.";
 
 #[derive(Event)]
 pub struct RequestGraphChangeConfirmation {
@@ -13,6 +14,9 @@ pub struct RequestGraphChangeConfirmation {
 
 #[derive(Component)]
 pub(crate) struct GraphChangeConfirmation;
+
+#[derive(Resource)]
+struct PendingGraphChange(Box<dyn FnOnce(&mut World) + Send + Sync>);
 
 #[derive(Component)]
 enum GraphChangeConfirmationChoice {
@@ -26,12 +30,26 @@ pub fn graph_change_requires_confirmation(
     commands: &mut Commands,
     inference_results: Option<&InferenceResultResource>,
     pos: Option<Vec2>,
+    apply: impl FnOnce(&mut World) + Send + Sync + 'static,
 ) -> bool {
     if inference_results.is_none() {
         return false;
     }
-    commands.trigger(RequestGraphChangeConfirmation { pos });
+    request_editing_mode(commands, pos, apply);
     true
+}
+
+pub(crate) fn request_editing_mode(
+    commands: &mut Commands,
+    pos: Option<Vec2>,
+    apply: impl FnOnce(&mut World) + Send + Sync + 'static,
+) {
+    commands.queue(move |world: &mut World| {
+        if !world.contains_resource::<PendingGraphChange>() {
+            world.insert_resource(PendingGraphChange(Box::new(apply)));
+            world.trigger(RequestGraphChangeConfirmation { pos });
+        }
+    });
 }
 
 pub fn on_request_graph_change_confirmation(
@@ -66,7 +84,7 @@ pub fn on_request_graph_change_confirmation(
         .spawn((
             Name::new("graph change confirmation"),
             GraphChangeConfirmation,
-            ZIndex(1000),
+            GlobalZIndex(1000),
             node,
             BorderColor::all(Color::srgb(0.22, 0.48, 0.78)),
             BackgroundColor(Color::linear_rgb(0.07, 0.08, 0.11)),
@@ -77,7 +95,7 @@ pub fn on_request_graph_change_confirmation(
     commands.entity(confirmation).with_children(|parent| {
         parent.spawn((
             Pickable::IGNORE,
-            Text::new("Are you sure?"),
+            Text::new("Enter edit mode?"),
             TextFont {
                 font_size: FontSize::Px(18.0),
                 ..text_font()
@@ -92,11 +110,11 @@ pub fn on_request_graph_change_confirmation(
         ));
         parent.spawn((
             GraphChangeConfirmationChoice::Confirm,
-            menu_item("Change graph"),
+            menu_item("Enter edit mode"),
         ));
         parent.spawn((
             GraphChangeConfirmationChoice::Cancel,
-            menu_item("Keep results"),
+            menu_item("Stay in analysis mode"),
         ));
     });
 }
@@ -117,6 +135,7 @@ fn on_confirm_graph_change(
     }
 
     if matches!(choice, GraphChangeConfirmationChoice::Cancel) {
+        commands.remove_resource::<PendingGraphChange>();
         return;
     }
     if let Some(job) = inference_job {
@@ -124,17 +143,28 @@ fn on_confirm_graph_change(
         job.control.cancel_requested.store(true, Ordering::Relaxed);
     }
     commands.remove_resource::<GraphIRResource>();
+    commands.remove_resource::<InferenceJob>();
     commands.remove_resource::<InferenceResultResource>();
     commands.remove_resource::<InferenceStatusResource>();
     commands.remove_resource::<SampleSelections>();
     commands.remove_resource::<PlateIndexSelections>();
+    commands.remove_resource::<crate::data_vis::categorical::CategorySelectionJobs>();
+    commands.remove_resource::<crate::data_vis::joint_data::JointSelectionJobs>();
+    commands.remove_resource::<crate::data_vis::InferredClassPage>();
     commands.trigger(SetInferenceControlsEnabled(false));
     commands.trigger(CloseHistogramPanel);
+    commands.trigger(crate::ui::editor::EditModel::ConfirmedChange);
+    commands.queue(|world: &mut World| {
+        if let Some(pending) = world.remove_resource::<PendingGraphChange>() {
+            (pending.0)(world);
+        }
+    });
 }
 
 fn menu_item(text: &str) -> impl Bundle {
     (
         Button,
+        Name::new(text.to_string()),
         Node {
             padding: px(7.0).all(),
             border_radius: BorderRadius::all(px(4.0)),
@@ -149,3 +179,18 @@ fn menu_item(text: &str) -> impl Bundle {
         )],
     )
 }
+
+pub(crate) fn cancel_graph_change(world: &mut World) {
+    world.remove_resource::<PendingGraphChange>();
+    let entities: Vec<_> = world
+        .query_filtered::<Entity, With<GraphChangeConfirmation>>()
+        .iter(world)
+        .collect();
+    for entity in entities {
+        world.despawn(entity);
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/confirmation.rs"]
+mod tests;

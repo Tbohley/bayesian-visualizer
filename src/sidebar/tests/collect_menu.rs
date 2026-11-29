@@ -302,6 +302,7 @@ fn operation_picker_selects_all_new_operations_and_configures_inputs() {
         Operation::Normalize,
         Operation::Softmax,
         Operation::Collect,
+        Operation::Multiplex,
     ] {
         app.world_mut()
             .trigger(OpenOperationMenu { pos: Vec2::ZERO });

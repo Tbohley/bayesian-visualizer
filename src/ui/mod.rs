@@ -206,7 +206,8 @@ pub fn throw_err(event: On<ErrorToast>, mut commands: Commands) {
             timer: Timer::from_seconds(ERROR_TOAST_SECONDS, TimerMode::Once),
         },
         Button,
-        ZIndex(999),
+        // Error messages must render above toolbars, menus, and modal panels.
+        GlobalZIndex(i32::MAX),
         children![(
             Text::new(event.text.clone()),
             TextColor(Color::WHITE),

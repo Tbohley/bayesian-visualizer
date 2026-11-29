@@ -14,7 +14,7 @@ use bevy::prelude::*;
 //update arrow transforms connecting to dragged node
 pub fn on_node_drag(
     event: On<Pointer<Drag>>,
-    view_state: (Res<ReducedView>, Option<Res<crate::ui::editor::EditorView>>),
+    view_state: (Res<ReducedView>, Option<Res<crate::ui::editor::EditorMode>>),
     mut editor: ResMut<crate::ui::editor::Editor>,
     input: Res<ButtonInput<KeyCode>>,
     projection: Single<&Projection, With<Camera2d>>,
@@ -33,10 +33,10 @@ pub fn on_node_drag(
 ) {
     let (reduced_view, view) = view_state;
     if event.button != bevy::picking::pointer::PointerButton::Primary
-        || view.as_ref().is_some_and(|view| view.inspecting)
+        || view.as_ref().is_some_and(|view| view.is_analysis())
         || reduced_view.active
         || input.pressed(KeyCode::Space)
-        || editor.tool != crate::ui::editor::Tool::Select
+        || editor.effective_tool(&input) != crate::ui::editor::Tool::Select
     {
         return;
     }
@@ -64,6 +64,10 @@ pub fn on_node_drag(
                 &mut commands,
                 Some(results),
                 Some(event.pointer_location.position),
+                {
+                    let pending = event.event().clone();
+                    move |world| world.trigger(pending)
+                },
             )
         {
             return;

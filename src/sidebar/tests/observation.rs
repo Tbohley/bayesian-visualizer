@@ -99,7 +99,7 @@ fn observation_starts_with_an_invitation_then_shows_the_dataset_and_column() {
     assert!(!has_name(&mut app, "observe_from_data"));
     assert!(has_name(&mut app, "node_observation_selector"));
     assert!(has_name(&mut app, "Observed from data"));
-    assert!(has_name(&mut app, "view_column_distribution"));
+    assert!(!has_name(&mut app, "view_column_distribution"));
     let labels = app
         .world_mut()
         .query::<&Text>()
@@ -108,7 +108,7 @@ fn observation_starts_with_an_invitation_then_shows_the_dataset_and_column() {
         .collect::<Vec<_>>();
     assert!(labels.iter().any(|label| label == "from: measurements.csv"));
     assert!(labels.iter().any(|label| label == "height"));
-    assert!(labels.iter().any(|label| label == "View distribution"));
+    assert!(!labels.iter().any(|label| label == "View distribution"));
     assert!(
         !labels
             .iter()

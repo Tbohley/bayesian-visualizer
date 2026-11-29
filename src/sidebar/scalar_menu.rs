@@ -122,18 +122,6 @@ pub fn on_enter_clicked(
         return;
     };
 
-    if (node_name_textboxes.contains(focused_entity)
-        || scalar_textboxes.contains(focused_entity)
-        || plate_textboxes.contains(focused_entity))
-        && crate::sidebar::global::graph_change_requires_confirmation(
-            &mut commands,
-            inference_results.as_deref(),
-            None,
-        )
-    {
-        return;
-    }
-
     if let Ok(text_input) = node_name_textboxes.get(focused_entity) {
         let entity = selected_random
             .map(|selected| *selected)
@@ -171,6 +159,15 @@ pub fn on_enter_clicked(
                     && (!integer_scalars.contains(scalar_entity)
                         || (f.fract() == 0. && f.abs() <= 9_007_199_254_740_991.)) =>
             {
+                let pending = super::pending_edit::SidebarEdit::Scalar(scalar_entity, f);
+                if global::graph_change_requires_confirmation(
+                    &mut commands,
+                    inference_results.as_deref(),
+                    None,
+                    move |world| pending.apply(world),
+                ) {
+                    return;
+                }
                 scalar_node.val = f;
                 let label = scalar_node
                     .name
@@ -197,10 +194,19 @@ pub fn on_enter_clicked(
         let Some(single) = selected_plate else {
             return;
         };
-        let (_plate_entity, mut plate_node, _selected) = single.into_inner();
+        let (plate_entity, mut plate_node, _selected) = single.into_inner();
         let num = text_input.value().to_string().parse::<usize>();
         match num {
             Ok(f) if f > 0 => {
+                let pending = super::pending_edit::SidebarEdit::PlateSize(plate_entity, f);
+                if global::graph_change_requires_confirmation(
+                    &mut commands,
+                    inference_results.as_deref(),
+                    None,
+                    move |world| pending.apply(world),
+                ) {
+                    return;
+                }
                 plate_node.data.n = f;
                 commands.trigger(ReloadSidebar);
             }
@@ -212,7 +218,7 @@ pub fn on_enter_clicked(
     }
 }
 
-#[derive(Event)]
+#[derive(Event, Clone)]
 pub struct ToggleScalarType(pub Entity);
 pub(super) fn add_scalar_type_toggle(
     commands: &mut Commands,
@@ -255,7 +261,10 @@ pub fn toggle_scalar_type(
         });
         return;
     }
-    if global::graph_change_requires_confirmation(&mut commands, inference.as_deref(), None) {
+    if global::graph_change_requires_confirmation(&mut commands, inference.as_deref(), None, {
+        let edit = event.event().clone();
+        move |world| world.trigger(edit)
+    }) {
         return;
     }
     scalar.set_changed();

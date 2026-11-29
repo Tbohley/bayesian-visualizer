@@ -4,6 +4,20 @@ use super::*;
 // Small antialiased line icons, kept independent of button behavior for easy replacement.
 fn icon_segments(action: Action) -> Vec<([f32; 2], [f32; 2])> {
     match action {
+        Action::Analyze => {
+            let mut lines = (0..24)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 24.;
+                    let b = (i + 1) as f32 * std::f32::consts::TAU / 24.;
+                    (
+                        [10. + 6.5 * a.cos(), 10. + 6.5 * a.sin()],
+                        [10. + 6.5 * b.cos(), 10. + 6.5 * b.sin()],
+                    )
+                })
+                .collect::<Vec<_>>();
+            lines.push(([15., 15.], [21., 21.]));
+            lines
+        }
         Action::Edit => vec![
             ([5., 16.], [15., 6.]),
             ([15., 6.], [19., 10.]),

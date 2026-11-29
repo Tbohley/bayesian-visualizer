@@ -1,4 +1,5 @@
 //! Joint posterior plots, heatmaps, and lasso selection.
+use super::joint_data::{JointCountCache, JointData};
 use super::*;
 
 pub fn open_joint_distribution_view(
@@ -9,110 +10,169 @@ pub fn open_joint_distribution_view(
     selections: Option<Res<SampleSelections>>,
     plate_selections: Option<Res<PlateIndexSelections>>,
     bin_count_setting: Res<HistogramBinCount>,
-    old_sidebars: Query<Entity, With<LocalSidebar>>,
-    old_joint_indicators: Query<Entity, With<JointSelectedIndicator>>,
+    old_sidebars: Query<
+        (
+            Entity,
+            Option<&ScrollPosition>,
+            Option<&JointDistributionView>,
+        ),
+        With<LocalSidebar>,
+    >,
+    old_joint_indicators: Query<(Entity, &ChildOf), With<JointSelectedIndicator>>,
     graph_nodes: Query<(
         Entity,
         &GraphNode,
         Option<&RandomNode>,
         Option<&ScalarNode>,
         Option<&ComputeNode>,
+        Option<&GlobalTransform>,
+        Option<&Transform>,
     )>,
     node_labels: Query<(&ChildOf, &Text2d), With<NodeLabel>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut cache: Local<JointCountCache>,
+    histogram_view: Option<Single<&HistogramView>>,
+    class_page: Option<Res<InferredClassPage>>,
 ) {
     let (Some(results), Some(graph)) = (results, graph) else {
         return;
     };
-    let Some(x_plate_ids) = graph
-        .0
-        .node_plate_path(event.x_node_id)
-        .map(<[u32]>::to_vec)
-    else {
-        return;
+    // A class-versus-value plot always puts the numeric values on x and classes on y.
+    let observed = |id| {
+        graph
+            .0
+            .graph()
+            .plates
+            .values()
+            .any(|plate| plate.mapping.contains_key(&id))
     };
-    let Some(y_plate_ids) = graph
-        .0
-        .node_plate_path(event.y_node_id)
-        .map(<[u32]>::to_vec)
-    else {
-        return;
+    let (x_node_id, y_node_id) = if super::categorical::category_count(&graph, event.x_node_id)
+        .is_some()
+        && (super::categorical::category_count(&graph, event.y_node_id).is_none()
+            || (observed(event.y_node_id) && !observed(event.x_node_id)))
+    {
+        (event.y_node_id, event.x_node_id)
+    } else {
+        (event.x_node_id, event.y_node_id)
     };
-    let Ok(x_instances) = results.0.samples_for_node(event.x_node_id) else {
-        return;
+    let data = match JointData::new(&graph, &results.0, x_node_id, y_node_id) {
+        Ok(data) => data,
+        Err(error) => {
+            commands.trigger(ErrorToast {
+                text: error,
+                color: ERR_COLOR,
+            });
+            return;
+        }
     };
-    let Ok(y_instances) = results.0.samples_for_node(event.y_node_id) else {
-        return;
-    };
-    let (points, context_plate_ids, context_instance_paths) =
-        build_joint_samples(&x_instances, &x_plate_ids, &y_instances, &y_plate_ids);
-    if points.is_empty() {
-        commands.trigger(ErrorToast {
-            text: "These variables have no posterior draws in common.".to_string(),
-            color: ERR_COLOR,
-        });
-        return;
-    }
-    let x_values = points
-        .iter()
-        .enumerate()
-        .map(|(draw_index, point)| PosteriorSample {
-            draw_index,
-            value: point.x,
-        })
-        .collect::<Vec<_>>();
-    let y_values = points
-        .iter()
-        .enumerate()
-        .map(|(draw_index, point)| PosteriorSample {
-            draw_index,
-            value: point.y,
-        })
-        .collect::<Vec<_>>();
     let bins = bin_count_setting.0.clamp(1, MAX_HISTOGRAM_BINS);
-    let x_histogram = match node_histogram(Some(&graph), event.x_node_id, &x_values, bins) {
-        Ok(histogram) => histogram,
-        Err(_) => return,
+    let (Ok(x_axis), Ok(y_axis)) = (
+        data.x.histogram(&graph, bins),
+        data.y.histogram(&graph, bins),
+    ) else {
+        return;
     };
-    let y_histogram = match node_histogram(Some(&graph), event.y_node_id, &y_values, bins) {
-        Ok(histogram) => histogram,
-        Err(_) => return,
+    let revision = (
+        selections.as_ref().map_or(0, |s| s.last_changed().get()),
+        plate_selections
+            .as_ref()
+            .map_or(0, |s| s.last_changed().get()),
+    );
+    let summary = cache.summarize(
+        &data,
+        x_axis,
+        y_axis,
+        selections.as_deref(),
+        plate_selections.as_deref(),
+        revision,
+    );
+    let x_histogram = &summary.x;
+    let y_histogram = &summary.y;
+    let label = |id, axis: &super::joint_data::JointAxis| {
+        if let Some(column) = &axis.observed_column {
+            format!("{column} (observed)")
+        } else {
+            graph_nodes
+                .iter()
+                .find(|(_, node, ..)| node.0 == id)
+                .and_then(|(entity, ..)| {
+                    node_labels.iter().find_map(|(parent, text)| {
+                        (parent.parent() == entity).then(|| text.0.clone())
+                    })
+                })
+                .unwrap_or_else(|| format!("node#{id}"))
+        }
     };
-    let x_label_text = graph_node_label(event.x_node_id, &graph_nodes, &node_labels);
-    let y_label_text = graph_node_label(event.y_node_id, &graph_nodes, &node_labels);
-
-    for sidebar in &old_sidebars {
+    let x_label_text = label(x_node_id, &data.x);
+    let y_label_text = label(y_node_id, &data.y);
+    commands.insert_resource(super::selection_stats::SelectionSummary(vec![
+        (x_label_text.clone(), summary.selected_moments[0]),
+        (y_label_text.clone(), summary.selected_moments[1]),
+    ]));
+    let scroll = old_sidebars
+        .iter()
+        .find_map(|(_, scroll, view)| {
+            view.filter(|v| (v.x_node_id, v.y_node_id) == (x_node_id, y_node_id))
+                .and(scroll)
+                .cloned()
+        })
+        .unwrap_or_default();
+    for (sidebar, _, _) in &old_sidebars {
         commands.entity(sidebar).despawn();
     }
-    for indicator in &old_joint_indicators {
-        commands.entity(indicator).despawn();
-    }
-    if let Some((entity, _, random, scalar, _)) = graph_nodes
+    let source = histogram_view.as_ref().and_then(|view| match view.subject {
+        HistogramSubject::Node(id) | HistogramSubject::ObservedData(id) => Some(id),
+        _ => None,
+    });
+    let paired_node = if source == Some(y_node_id) {
+        x_node_id
+    } else {
+        y_node_id
+    };
+    let paired = graph_nodes
         .iter()
-        .find(|(_, node, _, _, _)| node.0 == event.y_node_id)
-    {
-        let mesh = if let Some(random) = random {
-            random_selection_mesh(&random_node_label(random, event.y_node_id))
-        } else if scalar.is_some() {
-            selection_indicator(SCALAR_NODE_RAD)
+        .find(|(_, node, ..)| node.0 == paired_node);
+    let paired_entity = paired.as_ref().map(|(entity, ..)| *entity);
+    let mut retained = false;
+    for (indicator, parent) in &old_joint_indicators {
+        if Some(parent.parent()) == paired_entity && !retained {
+            retained = true;
         } else {
-            selection_indicator(COMPUTE_NODE_RAD)
-        };
-        commands.entity(entity).with_child((
-            JointSelectedIndicator,
-            Pickable::IGNORE,
-            Mesh2d(meshes.add(mesh)),
-            MeshMaterial2d(materials.add(SELECTED_SAMPLE_COLOR)),
-            Transform::from_xyz(0.0, 0.0, 1.1),
-        ));
+            commands.entity(indicator).despawn();
+        }
+    }
+    if !retained {
+        if let Some((entity, id, random, scalar, _, global, transform)) = paired {
+            let mesh = if let Some(random) = random {
+                random_selection_mesh(&random_node_label(random, id.0))
+            } else if scalar.is_some() {
+                selection_indicator(SCALAR_NODE_RAD)
+            } else {
+                selection_indicator(COMPUTE_NODE_RAD)
+            };
+            let local = Transform::from_xyz(0., 0., 1.1);
+            let parent = global
+                .copied()
+                .unwrap_or_else(|| GlobalTransform::from(transform.copied().unwrap_or_default()));
+            // Observers may run after transform propagation. Initialize the
+            // world position so the first rendered frame cannot appear at zero.
+            commands.entity(entity).with_child((
+                JointSelectedIndicator,
+                Pickable::IGNORE,
+                Mesh2d(meshes.add(mesh)),
+                MeshMaterial2d(materials.add(SELECTED_SAMPLE_COLOR)),
+                local,
+                parent.mul_transform(local),
+            ));
+        }
     }
     let sidebar = commands
         .spawn((
             LocalSidebar,
             JointDistributionView {
-                x_node_id: event.x_node_id,
-                y_node_id: event.y_node_id,
+                x_node_id: x_node_id,
+                y_node_id: y_node_id,
             },
             Node {
                 position_type: PositionType::Absolute,
@@ -123,12 +183,15 @@ pub fn open_joint_distribution_view(
                 flex_direction: FlexDirection::Column,
                 padding: px(12.0).all(),
                 row_gap: px(7.0),
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(Color::srgb(0.12, 0.13, 0.16)),
             ZIndex(90),
+            scroll,
         ))
         .observe(|mut event: On<Pointer<Press>>| event.propagate(false))
+        .observe(crate::sidebar::scroll::scroll_panel)
         .id();
     let heading = commands
         .spawn((
@@ -155,7 +218,10 @@ pub fn open_joint_distribution_view(
     let x_label = commands
         .spawn((
             Pickable::IGNORE,
-            Text::new(format!("{x_label_text} (x)")),
+            Text::new(format!(
+                "{x_label_text} (x: {:.2} to {:.2})",
+                x_histogram.domain.min, x_histogram.domain.max
+            )),
             TextColor(Color::WHITE),
             TextFont {
                 font_size: FontSize::Px(12.0),
@@ -163,33 +229,86 @@ pub fn open_joint_distribution_view(
             },
         ))
         .id();
+    let has_selection = selections.as_ref().is_some_and(|s| !s.entries.is_empty())
+        || plate_selections
+            .as_ref()
+            .is_some_and(|p| !p.ranges_by_plate.is_empty());
+    let nx = x_histogram.bins.len();
+    let mut x_selected = (0..nx)
+        .map(|x| summary.selected.iter().skip(x).step_by(nx).sum::<usize>() as f64)
+        .collect::<Vec<_>>();
+    let y_selected = summary
+        .selected
+        .chunks(nx)
+        .map(|row| row.iter().sum::<usize>() as f64)
+        .collect::<Vec<_>>();
+    let class_stack = (!summary.inferred_rows.is_empty()).then(|| {
+        let mut bins = vec![vec![0.; y_histogram.bins.len()]; nx];
+        let mass = summary.counts.iter().sum::<usize>() as f64 / summary.inferred_rows.len() as f64;
+        for row in &summary.inferred_rows {
+            if let Some(class) = super::class_stack::most_likely_class(&row.probabilities) {
+                let bin = (((row.value - x_histogram.domain.min)
+                    / (x_histogram.domain.max - x_histogram.domain.min)
+                    * nx as f64)
+                    .floor() as usize)
+                    .min(nx - 1);
+                bins[bin][class] += mass;
+            }
+        }
+        super::class_stack::ClassStack { bins }
+    });
+    let hard_classes = selections.as_ref().filter(|s| !s.entries.is_empty() && s.entries.iter().all(|e| matches!(&e.source, SelectionSource::Category { node_id, .. } if *node_id == y_node_id)) && plate_selections.as_ref().is_none_or(|p| p.ranges_by_plate.is_empty()));
+    if let Some(filter) = hard_classes.filter(|_| !summary.inferred_rows.is_empty()) {
+        x_selected.fill(0.);
+        let mass = summary.counts.iter().sum::<usize>() as f64 / summary.inferred_rows.len() as f64;
+        let mut stats = [super::selection_stats::SelectionMoments::default(); 2];
+        for row in &summary.inferred_rows {
+            if let Some(class) = super::class_stack::most_likely_class(&row.probabilities) {
+                if filter.entries.iter().any(|e| matches!(&e.source, SelectionSource::Category { class: selected, .. } if *selected == class)) {
+                    let bin = (((row.value - x_histogram.domain.min) / (x_histogram.domain.max - x_histogram.domain.min) * nx as f64).floor() as usize).min(nx - 1);
+                    x_selected[bin] += mass;
+                    stats[0].add(row.value,1.); stats[1].add(class as f64,1.);
+                }
+            }
+        }
+        commands.insert_resource(super::selection_stats::SelectionSummary(vec![
+            (x_label_text.clone(), stats[0]),
+            (y_label_text.clone(), stats[1]),
+        ]));
+    }
     let top_hist = spawn_marginal_histogram(
         &mut commands,
         &x_histogram,
         false,
         SELECTION_INDICATOR_COLOR,
+        has_selection.then_some(x_selected.as_slice()),
+        class_stack.as_ref(),
     );
     let body = commands
-        .spawn(Node {
-            width: percent(100.0),
-            height: px(222.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: px(5.0),
-            ..default()
-        })
+        .spawn((
+            Name::new("joint_heatmap_body"),
+            Node {
+                width: percent(100.0),
+                height: px(222.0),
+                min_height: px(222.0),
+                flex_shrink: 0.,
+                flex_direction: FlexDirection::Row,
+                column_gap: px(5.0),
+                ..default()
+            },
+        ))
         .id();
     let heatmap = spawn_joint_heatmap(
         &mut commands,
-        event.x_node_id,
-        event.y_node_id,
-        &points,
-        &context_plate_ids,
-        &context_instance_paths,
-        x_histogram.domain,
-        y_histogram.domain,
-        bins,
+        x_node_id,
+        y_node_id,
+        &data,
+        x_histogram,
+        y_histogram,
+        &summary.counts,
+        &summary.selected,
+        summary.category_counts.as_deref(),
         selections.as_deref(),
-        plate_selections.as_deref(),
     );
     let right = commands
         .spawn(Node {
@@ -199,8 +318,14 @@ pub fn open_joint_distribution_view(
             ..default()
         })
         .id();
-    let right_hist =
-        spawn_marginal_histogram(&mut commands, &y_histogram, true, SELECTED_SAMPLE_COLOR);
+    let right_hist = spawn_marginal_histogram(
+        &mut commands,
+        &y_histogram,
+        true,
+        SELECTED_SAMPLE_COLOR,
+        has_selection.then_some(y_selected.as_slice()),
+        None,
+    );
     commands.entity(right).add_child(right_hist);
     commands.entity(body).add_children(&[heatmap, right]);
 
@@ -218,7 +343,11 @@ pub fn open_joint_distribution_view(
                 width: px(43.0),
                 ..default()
             },
-            Text::new(format!("{y_label_text} (y)")),
+            Text::new(if y_histogram.kind == HistogramKind::Categorical {
+                format!("{y_label_text} (class)")
+            } else {
+                format!("{y_label_text} (y)")
+            }),
             TextColor(Color::WHITE),
             TextFont {
                 font_size: FontSize::Px(11.0),
@@ -228,7 +357,14 @@ pub fn open_joint_distribution_view(
         ))
         .id();
     commands.entity(y_label_row).add_child(y_label);
-    let mut sidebar_children = vec![heading, hint, x_label, top_hist, body, y_label_row];
+    let mut sidebar_children = vec![heading, hint, x_label];
+    if let Some(stack) = &class_stack {
+        sidebar_children.push(super::class_stack::spawn_legend(
+            &mut commands,
+            stack.bins.first().map_or(0, Vec::len),
+        ));
+    }
+    sidebar_children.extend([top_hist, body, y_label_row]);
     if selections
         .as_ref()
         .is_some_and(|selections| !selections.entries.is_empty())
@@ -236,19 +372,13 @@ pub fn open_joint_distribution_view(
             .as_ref()
             .is_some_and(|selections| !selections.ranges_by_plate.is_empty())
     {
-        let selected = points
-            .iter()
-            .filter(|point| {
-                sample_is_selected(
-                    &context_plate_ids,
-                    &context_instance_paths[point.context_instance],
-                    point.draw_index,
-                    selections.as_deref(),
-                    plate_selections.as_deref(),
-                )
-            })
-            .count();
-        let probability = selected as f64 / points.len() as f64;
+        let selected = summary.selected.iter().sum::<usize>();
+        let total = summary.counts.iter().sum::<usize>();
+        let probability = if total == 0 {
+            0.
+        } else {
+            selected as f64 / total as f64
+        };
         let probability_text = commands
             .spawn((
                 Pickable::IGNORE,
@@ -264,6 +394,25 @@ pub fn open_joint_distribution_view(
             .id();
         sidebar_children.push(probability_text);
     }
+    if let Some(owner) = data
+        .x
+        .observed_owner
+        .filter(|_| !summary.inferred_rows.is_empty())
+    {
+        let page = class_page
+            .as_ref()
+            .filter(|p| p.pair == (x_node_id, y_node_id))
+            .map_or(0, |p| p.page);
+        let table = spawn_inferred_classes(
+            &mut commands,
+            (x_node_id, y_node_id),
+            owner,
+            &summary.inferred_rows,
+            page,
+            plate_selections.as_deref(),
+        );
+        sidebar_children.push(table);
+    }
     commands.entity(sidebar).add_children(&sidebar_children);
 }
 
@@ -272,6 +421,8 @@ fn spawn_marginal_histogram(
     histogram: &Histogram,
     horizontal: bool,
     color: Color,
+    selected: Option<&[f64]>,
+    class_stack: Option<&super::class_stack::ClassStack>,
 ) -> Entity {
     let bin_extent = if histogram.bins.is_empty() {
         0.0
@@ -279,27 +430,36 @@ fn spawn_marginal_histogram(
         100.0 / histogram.bins.len() as f32
     };
     let root = commands
-        .spawn(Node {
-            width: if horizontal {
-                percent(100.0)
+        .spawn((
+            Name::new(if horizontal {
+                "joint_y_marginal"
             } else {
-                px(222.0)
+                "joint_x_marginal"
+            }),
+            Node {
+                width: if horizontal {
+                    percent(100.0)
+                } else {
+                    px(222.0)
+                },
+                height: if horizontal { percent(100.0) } else { px(55.0) },
+                min_height: if horizontal { px(0.) } else { px(55.) },
+                flex_shrink: 0.,
+                flex_direction: if horizontal {
+                    FlexDirection::ColumnReverse
+                } else {
+                    FlexDirection::Row
+                },
+                align_items: if horizontal {
+                    AlignItems::Stretch
+                } else {
+                    AlignItems::End
+                },
+                ..default()
             },
-            height: if horizontal { percent(100.0) } else { px(55.0) },
-            flex_direction: if horizontal {
-                FlexDirection::ColumnReverse
-            } else {
-                FlexDirection::Row
-            },
-            align_items: if horizontal {
-                AlignItems::Stretch
-            } else {
-                AlignItems::End
-            },
-            ..default()
-        })
+        ))
         .id();
-    for bin in &histogram.bins {
+    for (index, bin) in histogram.bins.iter().enumerate() {
         let fraction = if histogram.max_count == 0.0 {
             0.0
         } else {
@@ -353,10 +513,62 @@ fn spawn_marginal_histogram(
                     },
                     ..default()
                 },
-                BackgroundColor(color),
+                BackgroundColor(if class_stack.is_some() {
+                    Color::NONE
+                } else {
+                    color
+                }),
             ))
             .id();
         commands.entity(slot).add_child(bar);
+        if let Some(stack) = class_stack {
+            super::class_stack::spawn_segments(
+                commands,
+                slot,
+                &stack.bins[index],
+                histogram.max_count,
+            );
+        }
+        if let Some(selected) = selected {
+            let fraction = if histogram.max_count > 0. {
+                (selected[index] / histogram.max_count * 100.).clamp(0., 100.) as f32
+            } else {
+                0.
+            };
+            commands.entity(slot).with_child((
+                Name::new("joint_marginal_selection"),
+                BorderColor::all(Color::BLACK),
+                Pickable::IGNORE,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0.),
+                    bottom: px(0.),
+                    width: if horizontal {
+                        percent(fraction)
+                    } else {
+                        percent(100.)
+                    },
+                    height: if horizontal {
+                        percent(100.)
+                    } else {
+                        percent(fraction)
+                    },
+                    border: px(if class_stack.is_some() && selected[index] > 0. {
+                        2.
+                    } else {
+                        0.
+                    })
+                    .all(),
+                    ..default()
+                },
+                BackgroundColor(if class_stack.is_some() {
+                    Color::srgba(1., 0.94, 0.10, 0.65)
+                } else {
+                    LINKED_SELECTION_COLOR
+                }),
+                ZIndex(2),
+            ));
+        }
         commands.entity(root).add_child(slot);
     }
     root
@@ -367,52 +579,35 @@ fn spawn_joint_heatmap(
     commands: &mut Commands,
     x_node_id: u32,
     y_node_id: u32,
-    points: &[JointSample],
-    context_plate_ids: &[u32],
-    context_instance_paths: &[Vec<usize>],
-    x_domain: HistogramDomain,
-    y_domain: HistogramDomain,
-    bins: usize,
+    data: &JointData,
+    x_histogram: &Histogram,
+    y_histogram: &Histogram,
+    counts: &[usize],
+    selected_counts: &[usize],
+    category_counts: Option<&[u64]>,
     selections: Option<&SampleSelections>,
-    plate_selections: Option<&PlateIndexSelections>,
 ) -> Entity {
-    let mut counts = vec![0usize; bins * bins];
-    let mut selected_counts = vec![0usize; bins * bins];
-    for point in points {
-        let x = (x_domain.fraction_for_value(point.x) * bins as f32).floor() as usize;
-        let y = (y_domain.fraction_for_value(point.y) * bins as f32).floor() as usize;
-        let index = y.min(bins - 1) * bins + x.min(bins - 1);
-        counts[index] += 1;
-        if sample_is_selected(
-            context_plate_ids,
-            &context_instance_paths[point.context_instance],
-            point.draw_index,
-            selections,
-            plate_selections,
-        ) {
-            selected_counts[index] += 1;
-        }
-    }
+    let nx = x_histogram.bins.len();
+    let ny = y_histogram.bins.len();
     let selected_cells =
-        joint_selection_cells(&selected_counts, bins, x_node_id, y_node_id, selections);
+        joint_selection_cells_rect(selected_counts, nx, ny, x_node_id, y_node_id, selections);
     let max_count = counts.iter().copied().max().unwrap_or(1).max(1) as f32;
     let plot = commands
         .spawn((
             JointPlot {
                 x_node_id,
                 y_node_id,
-                x_domain,
-                y_domain,
-                points: points.to_vec(),
-                context_plate_ids: context_plate_ids.to_vec(),
-                context_instance_paths: context_instance_paths.to_vec(),
+                x_domain: x_histogram.domain,
+                y_domain: y_histogram.domain,
+                data: data.clone(),
+                category_counts: category_counts.map(|c| c.to_vec()),
             },
             Node {
                 width: px(222.0),
                 height: px(222.0),
                 display: Display::Grid,
-                grid_template_columns: vec![RepeatedGridTrack::flex(bins as u16, 1.0)],
-                grid_template_rows: vec![RepeatedGridTrack::flex(bins as u16, 1.0)],
+                grid_template_columns: vec![RepeatedGridTrack::flex(nx as u16, 1.0)],
+                grid_template_rows: vec![RepeatedGridTrack::flex(ny as u16, 1.0)],
                 overflow: Overflow::clip(),
                 ..default()
             },
@@ -422,10 +617,10 @@ fn spawn_joint_heatmap(
         .observe(update_joint_lasso)
         .observe(finish_joint_lasso)
         .id();
-    for screen_y in 0..bins {
-        let data_y = bins - 1 - screen_y;
-        for x in 0..bins {
-            let index = data_y * bins + x;
+    for screen_y in 0..ny {
+        let data_y = ny - 1 - screen_y;
+        for x in 0..nx {
+            let index = data_y * nx + x;
             let density = counts[index] as f32 / max_count;
             let color = Color::srgb(
                 0.90 - density * 0.82,
@@ -434,7 +629,7 @@ fn spawn_joint_heatmap(
             );
             let selected = selected_cells[index];
             let boundary =
-                selected.then(|| selected_cell_boundary(&selected_cells, bins, x, data_y));
+                selected.then(|| selected_cell_boundary_rect(&selected_cells, nx, ny, x, data_y));
             let cell = commands
                 .spawn((
                     Pickable::IGNORE,
@@ -457,6 +652,46 @@ fn spawn_joint_heatmap(
                     BackgroundColor(color),
                 ))
                 .id();
+            if y_histogram.kind == HistogramKind::Categorical
+                && x == 0
+                && data_y % ny.div_ceil(12) == 0
+            {
+                commands.entity(cell).with_child((
+                    Pickable::IGNORE,
+                    Text::new(data_y.to_string()),
+                    TextColor(Color::BLACK),
+                    TextFont {
+                        font_size: FontSize::Px(12.),
+                        ..text_font()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(3),
+                        top: px(2),
+                        ..default()
+                    },
+                ));
+            }
+            if x_histogram.kind == HistogramKind::Categorical
+                && screen_y + 1 == ny
+                && x % nx.div_ceil(12) == 0
+            {
+                commands.entity(cell).with_child((
+                    Pickable::IGNORE,
+                    Text::new(x.to_string()),
+                    TextColor(Color::BLACK),
+                    TextFont {
+                        font_size: FontSize::Px(12.),
+                        ..text_font()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(3),
+                        bottom: px(2),
+                        ..default()
+                    },
+                ));
+            }
             if let Some(boundary) = boundary {
                 let selection_outline = commands
                     .spawn((
@@ -487,9 +722,28 @@ fn spawn_joint_heatmap(
     plot
 }
 
+#[cfg(test)]
 pub(super) fn joint_selection_cells(
     selected_counts: &[usize],
     bins: usize,
+    x_node_id: u32,
+    y_node_id: u32,
+    selections: Option<&SampleSelections>,
+) -> Vec<bool> {
+    joint_selection_cells_rect(
+        selected_counts,
+        bins,
+        bins,
+        x_node_id,
+        y_node_id,
+        selections,
+    )
+}
+
+fn joint_selection_cells_rect(
+    selected_counts: &[usize],
+    nx: usize,
+    ny: usize,
     x_node_id: u32,
     y_node_id: u32,
     selections: Option<&SampleSelections>,
@@ -517,14 +771,14 @@ pub(super) fn joint_selection_cells(
             _ => None,
         })
     {
-        for data_y in 0..bins {
-            for x in 0..bins {
+        for data_y in 0..ny {
+            for x in 0..nx {
                 let cell_center = Vec2::new(
-                    (x as f32 + 0.5) / bins as f32,
-                    1.0 - (data_y as f32 + 0.5) / bins as f32,
+                    (x as f32 + 0.5) / nx as f32,
+                    1.0 - (data_y as f32 + 0.5) / ny as f32,
                 );
                 if point_in_polygon(cell_center, polygon) {
-                    selected[data_y * bins + x] = true;
+                    selected[data_y * nx + x] = true;
                 }
             }
         }
@@ -532,17 +786,28 @@ pub(super) fn joint_selection_cells(
     selected
 }
 
+#[cfg(test)]
 pub(super) fn selected_cell_boundary(
     selected_cells: &[bool],
     bins: usize,
     x: usize,
     data_y: usize,
 ) -> SelectedCellBoundary {
-    let is_selected = |x: usize, y: usize| selected_cells[y * bins + x];
+    selected_cell_boundary_rect(selected_cells, bins, bins, x, data_y)
+}
+
+fn selected_cell_boundary_rect(
+    selected_cells: &[bool],
+    nx: usize,
+    ny: usize,
+    x: usize,
+    data_y: usize,
+) -> SelectedCellBoundary {
+    let is_selected = |x: usize, y: usize| selected_cells[y * nx + x];
     SelectedCellBoundary {
         left: x == 0 || !is_selected(x - 1, data_y),
-        right: x + 1 == bins || !is_selected(x + 1, data_y),
-        top: data_y + 1 == bins || !is_selected(x, data_y + 1),
+        right: x + 1 == nx || !is_selected(x + 1, data_y),
+        top: data_y + 1 == ny || !is_selected(x, data_y + 1),
         bottom: data_y == 0 || !is_selected(x, data_y - 1),
     }
 }
@@ -706,6 +971,7 @@ fn finish_joint_lasso(
     plots: Query<(&JointPlot, &JointLasso)>,
     dashes: Query<Entity, With<ActiveJointLassoDash>>,
     histogram_view: Option<Single<&HistogramView>>,
+    results: Option<Res<InferenceResultResource>>,
 ) {
     event.propagate(false);
     let Ok((plot, lasso)) = plots.get(event.entity) else {
@@ -718,38 +984,24 @@ fn finish_joint_lasso(
     if lasso.points.len() < 3 {
         return;
     }
-    let mut draws_by_instance = HashMap::<Vec<usize>, HashSet<usize>>::new();
-    for point in &plot.points {
-        let normalized = Vec2::new(
-            plot.x_domain.fraction_for_value(point.x),
-            1.0 - plot.y_domain.fraction_for_value(point.y),
-        );
-        if point_in_polygon(normalized, &lasso.points) {
-            draws_by_instance
-                .entry(plot.context_instance_paths[point.context_instance].clone())
-                .or_default()
-                .insert(point.draw_index);
-        }
-    }
-    if draws_by_instance.is_empty() {
-        return;
-    }
-    let selection = SampleSelection {
-        source: SelectionSource::Joint {
-            x_node_id: plot.x_node_id,
-            y_node_id: plot.y_node_id,
-            polygon: lasso.points.clone(),
-        },
-        context_plate_ids: plot.context_plate_ids.clone(),
-        context_instance_paths: plot.context_instance_paths.clone(),
-        draws_by_instance,
-    };
     if let Some(selections) = selections.as_mut() {
-        selections.entries.push(selection);
+        super::joint_data::select_joint_polygon(
+            &mut commands,
+            plot,
+            lasso.points.clone(),
+            selections,
+        );
+        super::categorical::catch_up_categories(selections, results.as_deref());
     } else {
-        commands.insert_resource(SampleSelections {
-            entries: vec![selection],
-        });
+        let mut owned = SampleSelections::default();
+        super::joint_data::select_joint_polygon(
+            &mut commands,
+            plot,
+            lasso.points.clone(),
+            &mut owned,
+        );
+        super::categorical::catch_up_categories(&mut owned, results.as_deref());
+        commands.insert_resource(owned);
     }
     if let Some(view) = histogram_view {
         reopen_histogram(&mut commands, &view);
@@ -758,4 +1010,185 @@ fn finish_joint_lasso(
         x_node_id: plot.x_node_id,
         y_node_id: plot.y_node_id,
     });
+}
+
+fn spawn_inferred_classes(
+    commands: &mut Commands,
+    pair: (u32, u32),
+    owner: u32,
+    rows: &[super::joint_data::InferredClassRow],
+    page: usize,
+    selected: Option<&PlateIndexSelections>,
+) -> Entity {
+    const PAGE_SIZE: usize = 20;
+    let page = page.min(rows.len().saturating_sub(1) / PAGE_SIZE);
+    let start = page * PAGE_SIZE;
+    let end = (start + PAGE_SIZE).min(rows.len());
+    let table = commands
+        .spawn((
+            Name::new("inferred_class_rows"),
+            Node {
+                width: percent(100.),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3),
+                flex_shrink: 0.,
+                ..default()
+            },
+        ))
+        .id();
+    for (text, size) in [
+        ("Inferred class per data point".to_string(), 14.),
+        (
+            "Click a row to link its values and class probabilities.".to_string(),
+            11.,
+        ),
+        ("Row       Value       Class    P(class)".to_string(), 11.),
+    ] {
+        commands.entity(table).with_child((
+            Pickable::IGNORE,
+            Text::new(text),
+            TextFont {
+                font_size: FontSize::Px(size),
+                ..text_font()
+            },
+            TextColor(Color::WHITE),
+        ));
+    }
+    for point in &rows[start..end] {
+        let row = point.row;
+        let (class, probability) = point
+            .probabilities
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+            .unwrap_or((0, 0.));
+        let button = commands
+            .spawn((
+                Name::new(format!("inferred_class_row_{row}")),
+                Button,
+                Node {
+                    width: percent(100.),
+                    min_height: px(26),
+                    column_gap: px(4),
+                    padding: UiRect::axes(px(4), px(3)),
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                BackgroundColor(if selected.is_some_and(|s| s.contains(owner, row)) {
+                    LINKED_SELECTION_COLOR
+                } else {
+                    Color::srgb(0.18, 0.19, 0.23)
+                }),
+            ))
+            .observe(
+                move |mut event: On<Pointer<Click>>,
+                      mut commands: Commands,
+                      mut selections: Option<ResMut<PlateIndexSelections>>,
+                      histogram: Option<Single<&HistogramView>>| {
+                    event.propagate(false);
+                    if event.button != PointerButton::Primary {
+                        return;
+                    }
+                    if let Some(selections) = selections.as_mut() {
+                        selections.toggle(owner, row);
+                    } else {
+                        let mut selections = PlateIndexSelections::default();
+                        selections.toggle(owner, row);
+                        commands.insert_resource(selections);
+                    }
+                    if let Some(view) = histogram {
+                        reopen_histogram(&mut commands, &view);
+                    }
+                    commands.trigger(OpenJointDistributionView {
+                        x_node_id: pair.0,
+                        y_node_id: pair.1,
+                    });
+                },
+            )
+            .id();
+        for (text, width) in [
+            (format!("{}", row + 1), 30.),
+            (format!("{:.4}", point.value), 78.),
+            (class.to_string(), 42.),
+            (format!("{:.1}%", probability * 100.), 62.),
+        ] {
+            commands.entity(button).with_child((
+                Pickable::IGNORE,
+                Text::new(text),
+                TextFont {
+                    font_size: FontSize::Px(12.),
+                    ..text_font()
+                },
+                TextColor(Color::WHITE),
+                Node {
+                    width: px(width),
+                    ..default()
+                },
+            ));
+        }
+        commands.entity(table).add_child(button);
+    }
+    let navigation = commands
+        .spawn(Node {
+            column_gap: px(6),
+            align_items: AlignItems::Center,
+            flex_shrink: 0.,
+            ..default()
+        })
+        .id();
+    commands.entity(table).add_child(navigation);
+    for (label, next, enabled) in [
+        ("Previous", page.saturating_sub(1), page > 0),
+        ("Next", page + 1, end < rows.len()),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let button = commands
+            .spawn((
+                Button,
+                Name::new(format!("inferred_class_page_{label}")),
+                Node {
+                    padding: UiRect::axes(px(6), px(4)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.3, 0.3, 0.35)),
+                children![(
+                    Pickable::IGNORE,
+                    Text::new(label),
+                    TextFont {
+                        font_size: FontSize::Px(11.),
+                        ..text_font()
+                    },
+                    TextColor(Color::WHITE)
+                )],
+            ))
+            .observe(
+                move |mut event: On<Pointer<Click>>, mut commands: Commands| {
+                    event.propagate(false);
+                    if event.button != PointerButton::Primary {
+                        return;
+                    }
+                    commands.insert_resource(InferredClassPage { pair, page: next });
+                    commands.trigger(OpenJointDistributionView {
+                        x_node_id: pair.0,
+                        y_node_id: pair.1,
+                    });
+                },
+            )
+            .id();
+        commands.entity(navigation).add_child(button);
+    }
+    commands.entity(navigation).with_child((
+        Pickable::IGNORE,
+        Text::new(format!("{}–{} of {}", start + 1, end, rows.len())),
+        TextFont {
+            font_size: FontSize::Px(11.),
+            ..text_font()
+        },
+        TextColor(Color::WHITE),
+    ));
+    table
 }

@@ -1,6 +1,6 @@
 //! Reproducible examples of coin-bias inference and sensor fault classification.
 use super::*;
-use crate::nodes::{Operation, VectorElements};
+use crate::nodes::Operation;
 fn scalar(id: u32, x: f32, y: f32, value: f64) -> PresetNode {
     PresetNode::Scalar {
         id,
@@ -26,9 +26,14 @@ fn compute(id: u32, x: f32, y: f32, operation: Operation, sources: &[u32]) -> Pr
             .iter()
             .enumerate()
             .map(|(index, &id)| PresetParameter {
-                name: crate::nodes::compute_params(&operation)
-                    .get(index)
-                    .map_or("element", |p| p.0),
+                name: crate::nodes::compute_params(&operation).get(index).map_or(
+                    if operation == Operation::Multiplex {
+                        "class"
+                    } else {
+                        "element"
+                    },
+                    |p| p.0,
+                ),
                 source: Some(id),
             })
             .collect(),
@@ -102,16 +107,11 @@ pub(crate) fn discrete_presets() -> Vec<GraphPreset> {
                 scalar(8, 270., 300., 0.5),
                 random(9, 170., 180., "shift", "Gamma", &[7, 8]),
                 compute(10, 40., 110., Operation::Add, &[6, 9]),
-                compute(11, 0., 0., Operation::Collect, &[6, 10]),
-                PresetNode::Vector {
-                    id: 12,
-                    position: [450., 120.],
-                    elements: VectorElements::Real(vec![1., 2.]),
-                    name: Some("noise"),
-                },
+                scalar(11, 380., 100., 1.),
+                scalar(12, 530., 100., 2.),
                 random(13, 200., -120., "state", "Categorical", &[5]),
-                compute(14, 350., -160., Operation::Index, &[11, 13]),
-                compute(15, 520., -160., Operation::Index, &[12, 13]),
+                compute(14, 350., -160., Operation::Multiplex, &[13, 6, 10]),
+                compute(15, 520., -160., Operation::Multiplex, &[13, 11, 12]),
                 random(16, 430., -270., "temp", "Normal", &[14, 15]),
             ],
             plates: vec![PresetPlate {
@@ -131,23 +131,15 @@ pub(crate) fn discrete_presets() -> Vec<GraphPreset> {
 }
 pub(crate) fn discrete_datasets() -> Vec<Dataset> {
     vec![
-        Dataset {
-            name: "coin_flips.csv".into(),
-            n: 10,
-            data: std::collections::HashMap::from([(
-                "flip".into(),
-                vec![1., 0., 1., 1., 0., 1., 1., 0., 1., 1.],
-            )]),
-        },
-        Dataset {
-            name: "sensor_faults.csv".into(),
-            n: 12,
-            data: std::collections::HashMap::from([(
-                "temperature".into(),
-                vec![
-                    19.2, 20.4, 21.1, 19.8, 27.2, 20.2, 28.8, 19.6, 26.5, 20.9, 19.9, 29.1,
-                ],
-            )]),
-        },
+        Dataset::from_csv(
+            "coin_flips.csv",
+            include_bytes!("../../assets/data/coin_flips.csv"),
+        )
+        .expect("coin flip data should be valid"),
+        Dataset::from_csv(
+            "sensor_faults.csv",
+            include_bytes!("../../assets/data/sensor_faults.csv"),
+        )
+        .expect("sensor fault data should be valid"),
     ]
 }

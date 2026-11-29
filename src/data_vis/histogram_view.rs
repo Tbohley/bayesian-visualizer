@@ -11,6 +11,8 @@ pub(super) fn spawn_chart(
     subject: HistogramSubject,
     selections: Option<&SampleSelections>,
     heading_text: &str,
+    category_counts: Option<&[u64]>,
+    class_stack: Option<&super::class_stack::ClassStack>,
 ) -> Entity {
     let chart = commands
         .spawn(Node {
@@ -34,24 +36,28 @@ pub(super) fn spawn_chart(
             },
         ))
         .id();
-    let legend_text = match subject {
-        HistogramSubject::Node(_) if histogram.kind == HistogramKind::Categorical => {
-            "Click bins to toggle categories | Blue: all samples | Green: matched samples"
+    let legend_text = if class_stack.is_some() {
+        "Stacked colors: most likely class"
+    } else {
+        match subject {
+            HistogramSubject::Node(_) if histogram.kind == HistogramKind::Categorical => {
+                "Click bins to toggle categories | Blue: all samples | Green: matched samples"
+            }
+            HistogramSubject::Node(_) if highlighted_histogram.is_some() => {
+                "Blue: All samples | Green: Matched by linked selection"
+            }
+            HistogramSubject::Node(_) => "Blue: All samples",
+            HistogramSubject::PlateIndex(_) if highlighted_histogram.is_some() => {
+                "Blue: all indices | Green: linked index selection"
+            }
+            HistogramSubject::PlateIndex(_) => {
+                "Uniform plate indices | Drag to add a linked index selection"
+            }
+            HistogramSubject::ObservedData(_) if highlighted_histogram.is_some() => {
+                "Blue: all source rows | Green: matched owner-plate rows"
+            }
+            HistogramSubject::ObservedData(_) => "All mapped source rows",
         }
-        HistogramSubject::Node(_) if highlighted_histogram.is_some() => {
-            "Blue: All samples | Green: Matched by linked selection"
-        }
-        HistogramSubject::Node(_) => "Blue: All samples",
-        HistogramSubject::PlateIndex(_) if highlighted_histogram.is_some() => {
-            "Blue: all indices | Green: linked index selection"
-        }
-        HistogramSubject::PlateIndex(_) => {
-            "Uniform plate indices | Drag to add a linked index selection"
-        }
-        HistogramSubject::ObservedData(_) if highlighted_histogram.is_some() => {
-            "Blue: all source rows | Green: matched owner-plate rows"
-        }
-        HistogramSubject::ObservedData(_) => "All mapped source rows",
     };
     let legend = commands
         .spawn((
@@ -64,6 +70,12 @@ pub(super) fn spawn_chart(
             },
         ))
         .id();
+
+    if let Some(stack) = class_stack {
+        let legend =
+            super::class_stack::spawn_legend(commands, stack.bins.first().map_or(0, Vec::len));
+        commands.entity(chart).add_child(legend);
+    }
 
     let tooltip = commands
         .spawn((
@@ -139,6 +151,11 @@ pub(super) fn spawn_chart(
         .observe(toggle_categorical_category)
         .id();
 
+    if let Some(counts) = category_counts {
+        commands
+            .entity(plot)
+            .insert(super::categorical::CategoryPlotCounts(counts.to_vec()));
+    }
     commands
         .entity(plot)
         .add_children(&[active_overlay, tooltip]);
@@ -215,10 +232,22 @@ pub(super) fn spawn_chart(
                     min_height: if bin.count == 0.0 { px(0.0) } else { px(1.0) },
                     ..default()
                 },
-                BackgroundColor(SAMPLE_COLOR),
+                BackgroundColor(if class_stack.is_some() {
+                    Color::NONE
+                } else {
+                    SAMPLE_COLOR
+                }),
             ))
             .id();
         commands.entity(slot).add_child(bar);
+        if let Some(stack) = class_stack {
+            super::class_stack::spawn_segments(
+                commands,
+                slot,
+                &stack.bins[bin_index],
+                histogram.max_count,
+            );
+        }
         if let Some(highlighted_bin) =
             highlighted_histogram.and_then(|histogram| histogram.bins.get(bin_index))
         {
@@ -236,6 +265,12 @@ pub(super) fn spawn_chart(
                         right: px(0.0),
                         bottom: px(0.0),
                         height: percent(highlighted_height),
+                        border: px(if class_stack.is_some() && highlighted_bin.count > 0. {
+                            2.
+                        } else {
+                            0.
+                        })
+                        .all(),
                         min_height: if highlighted_bin.count == 0.0 {
                             px(0.0)
                         } else {
@@ -243,7 +278,12 @@ pub(super) fn spawn_chart(
                         },
                         ..default()
                     },
-                    BackgroundColor(LINKED_SELECTION_COLOR),
+                    BorderColor::all(Color::BLACK),
+                    BackgroundColor(if class_stack.is_some() {
+                        Color::srgba(1., 0.94, 0.10, 0.65)
+                    } else {
+                        LINKED_SELECTION_COLOR
+                    }),
                     ZIndex(2),
                 ))
                 .id();
@@ -464,20 +504,24 @@ fn toggle_categorical_category(
     ui_scale: Res<UiScale>,
     mut commands: Commands,
     mut selections: Option<ResMut<SampleSelections>>,
+    mut plate_selections: Option<ResMut<PlateIndexSelections>>,
     plots: Query<(
         &HistogramPlot,
+        Option<&super::categorical::CategoryPlotCounts>,
         Option<&HistogramBrushStart>,
         &ComputedNode,
         &ComputedUiRenderTargetInfo,
         &UiGlobalTransform,
     )>,
     view: Single<&HistogramView>,
+    results: Option<Res<InferenceResultResource>>,
     joint: Option<Single<&JointDistributionView>>,
 ) {
-    let Ok((plot, brush, computed, target, transform)) = plots.get(event.entity) else {
+    let Ok((plot, cached, brush, computed, target, transform)) = plots.get(event.entity) else {
         return;
     };
-    if plot.kind != HistogramKind::Categorical || !matches!(plot.subject, HistogramSubject::Node(_))
+    if plot.kind != HistogramKind::Categorical
+        || matches!(plot.subject, HistogramSubject::PlateIndex(_))
     {
         return;
     }
@@ -496,11 +540,38 @@ fn toggle_categorical_category(
     };
     let index = (fraction * plot.bins.len() as f32).floor() as usize;
     let index = index.min(plot.bins.len().saturating_sub(1));
+    if matches!(plot.subject, HistogramSubject::ObservedData(_)) {
+        let bin = &plot.bins[index];
+        if let Some(plates) = plate_selections.as_mut() {
+            select_observed_interval(plot, bin.lower, bin.upper, plates, true);
+        } else {
+            let mut plates = PlateIndexSelections::default();
+            select_observed_interval(plot, bin.lower, bin.upper, &mut plates, true);
+            commands.insert_resource(plates);
+        }
+        reopen_histogram(&mut commands, &view);
+        reopen_joint_if_open(&mut commands, joint.map(|j| *j));
+        return;
+    }
     if let Some(selections) = selections.as_mut() {
-        toggle_category_bin(plot, index, selections);
+        super::categorical::select_category(
+            &mut commands,
+            plot,
+            index,
+            selections,
+            results.as_deref(),
+            cached,
+        );
     } else {
         let mut selections = SampleSelections::default();
-        toggle_category_bin(plot, index, &mut selections);
+        super::categorical::select_category(
+            &mut commands,
+            plot,
+            index,
+            &mut selections,
+            results.as_deref(),
+            cached,
+        );
         commands.insert_resource(selections);
     }
     commands
@@ -798,6 +869,18 @@ fn finish_histogram_brush(
         }
         return;
     }
+    if matches!(plot.subject, HistogramSubject::ObservedData(_)) {
+        if let Some(plates) = plate_selections.as_mut() {
+            select_observed_interval(plot, lower, upper, plates, false);
+        } else {
+            let mut plates = PlateIndexSelections::default();
+            select_observed_interval(plot, lower, upper, &mut plates, false);
+            commands.insert_resource(plates);
+        }
+        reopen_histogram(&mut commands, &view);
+        reopen_joint_if_open(&mut commands, joint_view.map(|j| *j));
+        return;
+    }
     let draws_by_instance = selected_instances(&plot.samples, &plot.instance_paths, lower, upper);
     if draws_by_instance.is_empty() {
         if let Ok(mut overlay) = overlays.single_mut() {
@@ -857,4 +940,32 @@ pub(super) fn format_instance_label(node_label: &str, indices: &[usize]) -> Stri
         label.push_str(&format!("[{index}]"));
     }
     label
+}
+
+/// Observed values identify owner rows, never MCMC draw indices.
+pub(super) fn select_observed_interval(
+    plot: &HistogramPlot,
+    lower: f64,
+    upper: f64,
+    selections: &mut PlateIndexSelections,
+    toggle: bool,
+) {
+    let Some(&owner) = plot.plate_ids.first() else {
+        return;
+    };
+    let rows = plot
+        .samples
+        .iter()
+        .filter(|sample| sample.value >= lower && sample.value <= upper)
+        .filter_map(|sample| plot.instance_paths.get(sample.instance)?.first().copied())
+        .collect::<Vec<_>>();
+    let remove =
+        toggle && !rows.is_empty() && rows.iter().all(|&row| selections.contains(owner, row));
+    for row in rows {
+        if remove {
+            selections.toggle(owner, row);
+        } else {
+            selections.union(owner, row, row);
+        }
+    }
 }

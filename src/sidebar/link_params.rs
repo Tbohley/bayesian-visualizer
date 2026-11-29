@@ -71,6 +71,8 @@ pub fn build_link_param_selector(
 
     let param_name = if param.0 == "element" {
         format!("element {}", param_num + 1)
+    } else if param.0 == "class" {
+        format!("Class {} → input", param_num - 1)
     } else {
         param.0.to_string()
     };
@@ -213,81 +215,35 @@ pub fn on_open_param_link_menu(
 pub fn param_context_item(text: String, entity: Entity, param_num: usize) -> impl Bundle {
     (
         Name::new(format!("item-{text}")),
-        ParamMenuItem {
-            label: text.clone(),
-            entity,
-            param_num,
-        },
+        ParamMenuItem { entity, param_num },
         dropdown::item(&text),
     )
 }
-//fn on_pick_param
-/*
-also takes a Vec<ParamValue(String param_name, Entity current_node)> and an Entity from the context menu
-modifies the Vec<ParamValue to match the Entity chosen
-*/
-
 fn on_pick_param(
     mut event: On<Pointer<Press>>,
     menu_items: Query<&ParamMenuItem>,
+    selected: Option<Single<Entity, With<Selected>>>,
     mut commands: Commands,
-    selected: Option<Single<(Entity, &Selected)>>,
-
-    mut random_nodes: Query<&mut RandomNode>,
-    mut compute_nodes: Query<&mut ComputeNode>,
     inference_results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
     event.propagate(false);
-    let target = event.original_event_target();
-    let Ok(item) = menu_items.get(target) else {
+    let (Some(selected), Ok(item)) = (selected, menu_items.get(event.original_event_target()))
+    else {
         return;
     };
-    let Some(single) = selected else {
-        return;
-    };
-    let (selected_entity, _selected) = single.into_inner();
-    if crate::sidebar::global::graph_change_requires_confirmation(
+    let edit = super::pending_edit::SidebarEdit::Parameter(*selected, item.param_num, item.entity);
+    let pending = edit.clone();
+    if global::graph_change_requires_confirmation(
         &mut commands,
         inference_results.as_deref(),
         Some(event.pointer_location.position),
+        move |world| pending.apply(world),
     ) {
         return;
     }
-    // Try RandomNode params first.
-    if let Ok(mut random_node) = random_nodes.get_mut(selected_entity) {
-        if let Some(param) = random_node.params.get_mut(item.param_num) {
-            param.1 = Some(item.entity);
-
-            println!("Set RandomNode param '{}' to {}", param.0, item.label,);
-
-            commands.trigger(CloseContextMenus);
-            commands.trigger(ReloadSidebar);
-            return;
-        }
-        println!("Invalid RandomNode param index: {}", item.param_num);
-        return;
-    }
-    // Then try ComputeNode params.
-    if let Ok(mut compute_node) = compute_nodes.get_mut(selected_entity) {
-        if let Some(param) = compute_node.params.get_mut(item.param_num) {
-            param.1 = Some(item.entity);
-            println!("Set ComputeNode param '{}' to {}", param.0, item.label,);
-            commands.trigger(CloseContextMenus);
-            commands.trigger(ReloadSidebar);
-            return;
-        }
-        println!("Invalid ComputeNode param index: {}", item.param_num);
-        return;
-    }
-    println!("Selected node has no assignable params");
+    commands.queue(edit);
 }
 
-//neither of these have to interact with any GraphLinks, any node_data 3-way queries for all node types,
-//and both work exactly the same regardless of if it's a compute or random node being selected.
-
-//except thats not how systems work you dumbass, and now this is spaghetti. bruh. oh well. if it works.
-
-//helpers
 fn node_expression(
     entity: Entity,
     node_data: &Query<(
@@ -376,6 +332,7 @@ fn compute_expression(
         Operation::Normalize => compact_expression("normalize", compute_node, node_data, visiting),
         Operation::Softmax => compact_expression("softmax", compute_node, node_data, visiting),
         Operation::Index => compact_expression("at", compute_node, node_data, visiting),
+        Operation::Multiplex => compact_expression("mux", compute_node, node_data, visiting),
         Operation::Collect => compact_expression("vector", compute_node, node_data, visiting),
     };
 

@@ -84,6 +84,33 @@ pub(super) fn check_types(
                     .iter()
                     .map(|p| shapes[&p.from_node].value_type)
                     .collect();
+                if *operation == crate::nodes::Operation::Multiplex {
+                    let Some(selector) = params.first() else {
+                        return Err(at("Multiplex requires a categorical selector".into()));
+                    };
+                    let NodeIR::Random {
+                        dist_type,
+                        params: category_params,
+                    } = &graph.nodes[&selector.from_node]
+                    else {
+                        return Err(at("Multiplex selector must be a Categorical node".into()));
+                    };
+                    if dist_type != "Categorical" {
+                        return Err(at("Multiplex selector must be a Categorical node".into()));
+                    }
+                    let ValueType::Vector {
+                        length: classes, ..
+                    } = shapes[&category_params[0].from_node].value_type
+                    else {
+                        unreachable!("Categorical parameters were validated");
+                    };
+                    if params.len() != classes + 1 {
+                        return Err(at(format!(
+                            "Multiplex requires one input per class: selector has {classes} classes, got {} branch inputs",
+                            params.len() - 1
+                        )));
+                    }
+                }
                 if *operation == crate::nodes::Operation::Index && inputs.len() == 2 {
                     if let ValueType::Vector { length, .. } = inputs[0] {
                         if let Some(Value::Integer(index)) = constants.get(&params[1].from_node) {

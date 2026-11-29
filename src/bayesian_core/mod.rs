@@ -15,11 +15,12 @@ mod plate_validation;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use inference::ControlledInferenceResult;
+#[cfg(target_arch = "wasm32")]
+pub use inference::InferenceRunner;
+pub use inference::InferenceStep;
 pub use inference::{
     InferenceResult, NodeInstanceSamples, PosteriorSample, WARMUP_FAILURE_WARNING,
 };
-#[cfg(target_arch = "wasm32")]
-pub use inference::{InferenceRunner, InferenceStep};
 pub use model_compilation::CompiledGraph;
 pub(crate) use plate_validation::shared_dimension_positions;
 

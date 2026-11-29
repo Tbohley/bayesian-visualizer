@@ -11,7 +11,7 @@ pub fn on_edge_click(
     mut commands: Commands,
 ) {
     if !links.contains(event.event_target())
-        || editor.tool != Tool::Select
+        || editor.effective_tool(&keys) != Tool::Select
         || keys.pressed(KeyCode::Space)
         || editor.dragged
     {

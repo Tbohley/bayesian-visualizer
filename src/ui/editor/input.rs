@@ -10,13 +10,15 @@ pub(super) fn reset_gesture(mouse: Res<ButtonInput<MouseButton>>, mut editor: Re
 
 pub(super) fn editor_keys(
     keys: Res<ButtonInput<KeyCode>>,
-    focus: Res<InputFocus>,
+    mut focus: ResMut<InputFocus>,
     editable: Query<(), With<EditableText>>,
     mut editor: ResMut<Editor>,
     mut commands: Commands,
     unfinished: Query<Entity, Or<(With<UnfinishedLink>, With<PlateDraft>, With<NodeDragGhost>)>>,
     mut drag: ResMut<NodeDrag>,
     mut history: ResMut<crate::ui::history::HistoryRequest>,
+    selected: Query<Entity, With<Selected>>,
+    indicators: Query<Entity, With<SelectedIndicator>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
         editor.tool = Tool::Select;
@@ -26,7 +28,26 @@ pub(super) fn editor_keys(
         for e in &unfinished {
             commands.entity(e).despawn();
         }
+        focus.clear();
+        for entity in &selected {
+            commands.entity(entity).remove::<Selected>();
+        }
+        for entity in &indicators {
+            commands.entity(entity).despawn();
+        }
+        commands.queue(crate::sidebar::confirmation::cancel_graph_change);
         commands.trigger(CloseContextMenus);
+        commands.trigger(crate::sidebar::ReloadSidebar);
+        commands.trigger(crate::data_vis::CloseHistogramPanel);
+        return;
+    }
+    if editor.tool == Tool::Select
+        && keys.any_just_released([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+        && !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    {
+        for entity in &unfinished {
+            commands.entity(entity).despawn();
+        }
     }
     if focus.get().is_some_and(|e| editable.contains(e)) {
         return;
@@ -48,6 +69,7 @@ pub(super) fn editor_keys(
 pub(super) fn update_editor_cursor(
     mut commands: Commands,
     editor: Res<Editor>,
+    mode: Res<EditorMode>,
     keys: Res<ButtonInput<KeyCode>>,
     window: Single<(Entity, &Window)>,
     ui: Query<(
@@ -63,10 +85,11 @@ pub(super) fn update_editor_cursor(
     let over_panel = w
         .cursor_position()
         .is_some_and(|p| over_ui(p, &ui, w.scale_factor()));
-    if !over_panel
+    if !mode.is_analysis()
+        && !over_panel
         && !editor.panning
         && !keys.pressed(KeyCode::Space)
-        && (editor.tool == Tool::Edge || !unfinished.is_empty())
+        && (editor.effective_tool(&keys) == Tool::Edge || !unfinished.is_empty())
     {
         let finishing = !unfinished.is_empty();
         commands
@@ -94,10 +117,30 @@ pub(super) fn update_editor_cursor(
         SystemCursorIcon::Grabbing
     } else if keys.pressed(KeyCode::Space) {
         SystemCursorIcon::Grab
-    } else if editor.tool != Tool::Select || !unfinished.is_empty() {
+    } else if editor.effective_tool(&keys) != Tool::Select || !unfinished.is_empty() {
         SystemCursorIcon::Crosshair
     } else {
         SystemCursorIcon::Default
     };
     commands.entity(entity).insert(CursorIcon::System(icon));
+}
+
+/// Canvas clicks return keyboard focus from sidebar fields to graph editing.
+pub(super) fn clear_canvas_focus(
+    event: On<Pointer<Press>>,
+    canvas: Query<(), Or<(With<GraphNode>, With<GraphLink>, With<Canvas>)>>,
+    parents: Query<&ChildOf>,
+    mut focus: ResMut<InputFocus>,
+) {
+    let mut target = event.original_event_target();
+    loop {
+        if canvas.contains(target) {
+            focus.clear();
+            return;
+        }
+        let Ok(parent) = parents.get(target) else {
+            return;
+        };
+        target = parent.parent();
+    }
 }

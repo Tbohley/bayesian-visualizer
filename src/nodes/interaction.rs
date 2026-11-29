@@ -48,6 +48,7 @@ pub fn on_background_click(
     for entity in unfinished_links.iter_mut() {
         commands.entity(entity).despawn();
     }
+    let had_selection = selected.is_some();
     if let Some(single) = selected {
         let (entity, _selected_comp) = single.into_inner();
         //deselect currently selected node + close context menus
@@ -60,13 +61,20 @@ pub fn on_background_click(
         commands.trigger(CloseContextMenus);
         commands.trigger(ReloadSidebar);
     }
-    if reduced_view.active || editor.tool != crate::ui::editor::Tool::Node {
+    if had_selection
+        || reduced_view.active
+        || editor.effective_tool(&input) != crate::ui::editor::Tool::Node
+    {
         return;
     }
     if graph_change_requires_confirmation(
         &mut commands,
         inference_results.as_deref(),
         Some(event.pointer_location.position),
+        {
+            let pending = event.event().clone();
+            move |world| world.trigger(pending)
+        },
     ) {
         return;
     }
@@ -105,34 +113,56 @@ pub fn on_node_click(
     compute_nodes: Query<&ComputeNode>,
     scalar_nodes: Query<(), Or<(With<ScalarNode>, With<VectorNode>)>>,
     histogram_view: Option<Single<&HistogramView>>,
-    editor: Res<crate::ui::editor::Editor>,
+    view_state: (
+        Res<crate::ui::editor::Editor>,
+        Option<Res<crate::ui::editor::EditorMode>>,
+        Option<Res<crate::bevy_to_fugue::GraphIRResource>>,
+    ),
 ) {
+    let (editor, mode, graph) = view_state;
     if event.button != bevy::picking::pointer::PointerButton::Primary
         || input.pressed(KeyCode::Space)
         || editor.dragged
     {
         return;
     }
+    let editing = mode.as_ref().is_none_or(|m| !m.is_analysis());
+    let tool = if editing {
+        editor.effective_tool(&input)
+    } else {
+        editor.tool
+    };
     let shift_held = input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let joint_pair = histogram_view.as_ref().and_then(|view| {
         let y_node_id = node_ids.get(event.event_target()).ok()?.0;
-        let crate::data_vis::HistogramSubject::Node(x_node_id) = view.subject else {
-            return None;
+        let x_node_id = match view.subject {
+            crate::data_vis::HistogramSubject::Node(id)
+            | crate::data_vis::HistogramSubject::ObservedData(id) => id,
+            _ => return None,
         };
         let results = inference_results.as_ref()?;
-        (results.0.node_extents.contains_key(&x_node_id)
-            && results.0.node_extents.contains_key(&y_node_id)
+        (crate::data_vis::joint_data::joint_node_available(&results.0, graph.as_deref(), x_node_id)
+            && crate::data_vis::joint_data::joint_node_available(
+                &results.0,
+                graph.as_deref(),
+                y_node_id,
+            )
             && y_node_id != x_node_id)
             .then_some((x_node_id, y_node_id))
     });
     //if there is an unfinished GraphLink, complete it.
-    if !reduced_view.active
+    if editing
+        && !reduced_view.active
         && let Ok((unfinished_ent, mut ends)) = unfinished_link.single_mut()
     {
         if graph_change_requires_confirmation(
             &mut commands,
             inference_results.as_deref(),
             Some(event.pointer_location.position),
+            {
+                let pending = event.event().clone();
+                move |world| world.trigger(pending)
+            },
         ) {
             return;
         }
@@ -201,7 +231,7 @@ pub fn on_node_click(
             ));
         }
     // Joint posterior inspection is available in either graph view.
-    } else if editor.tool == crate::ui::editor::Tool::Select
+    } else if tool == crate::ui::editor::Tool::Select
         && shift_held
         && let Some((x_node_id, y_node_id)) = joint_pair
     {
@@ -210,7 +240,7 @@ pub fn on_node_click(
             y_node_id,
         });
     // Graph-link editing remains unavailable in reduced view.
-    } else if !reduced_view.active && editor.tool == crate::ui::editor::Tool::Edge {
+    } else if editing && !reduced_view.active && tool == crate::ui::editor::Tool::Edge {
         commands.spawn((
             GraphLink {
                 from: event.event_target(),

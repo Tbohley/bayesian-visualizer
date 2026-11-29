@@ -1,18 +1,18 @@
 pub mod collect_menu;
 pub mod compute_menu;
-mod confirmation;
+pub(crate) mod confirmation;
 pub(crate) mod dropdown;
 pub mod global;
 mod invalidation;
 pub mod link_params;
 mod observation;
+pub(crate) mod pending_edit;
 pub mod plate_menu;
 pub mod random_menu;
 pub mod scalar_menu;
 pub(crate) mod scroll;
 pub mod vector_menu;
 use crate::constants::*;
-use crate::data_vis::{HistogramSubject, OpenHistogramPanel};
 use crate::graph::*;
 use crate::nodes::*;
 use bevy::color::palettes::css::BLACK;
@@ -26,6 +26,52 @@ use std::collections::HashMap;
 
 #[derive(Component)]
 pub struct LocalSidebar;
+
+#[derive(Component)]
+pub(crate) struct AnalysisControlGuard;
+#[derive(Component)]
+pub(crate) struct AnalysisSidebarShade;
+#[derive(Component)]
+pub(crate) struct VariableSidebarControls;
+#[derive(Component)]
+pub(crate) struct EditingTabIndex(i32);
+
+pub(crate) fn update_analysis_controls(
+    mode: Res<crate::ui::editor::EditorMode>,
+    mut guards: Query<
+        (&mut Node, Has<AnalysisSidebarShade>),
+        Or<(With<AnalysisControlGuard>, With<AnalysisSidebarShade>)>,
+    >,
+    roots: Query<(), With<VariableSidebarControls>>,
+    parents: Query<&ChildOf>,
+    mut fields: Query<(Entity, &mut TabIndex, Option<&EditingTabIndex>)>,
+    mut commands: Commands,
+) {
+    for (mut node, shade) in &mut guards {
+        node.display = if mode.is_analysis() && (!shade || !roots.is_empty()) {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for (entity, mut index, saved) in &mut fields {
+        if !parents
+            .iter_ancestors(entity)
+            .any(|parent| roots.contains(parent))
+        {
+            continue;
+        }
+        if mode.is_analysis() {
+            if saved.is_none() {
+                commands.entity(entity).insert(EditingTabIndex(index.0));
+            }
+            index.0 = -1;
+        } else if let Some(saved) = saved {
+            index.0 = saved.0;
+            commands.entity(entity).remove::<EditingTabIndex>();
+        }
+    }
+}
 
 #[derive(Component)]
 pub struct GlobalSidebar;
@@ -55,6 +101,19 @@ pub struct NumberOfSamplesTextbox;
 
 #[derive(Component)]
 pub struct NumberOfWarmupTextbox;
+
+#[derive(Component)]
+pub struct InferenceSetup;
+#[derive(Component)]
+pub struct InferenceSessionPanel;
+#[derive(Component)]
+pub struct SessionSamplingToggle;
+#[derive(Component)]
+pub enum InferenceSessionText {
+    Count,
+    Toggle,
+    Acceptance,
+}
 
 #[derive(Component)]
 pub struct InferenceRunButtonLabel;
@@ -129,7 +188,6 @@ pub struct ContextMenu;
 
 #[derive(Component)]
 pub struct ParamMenuItem {
-    pub label: String,
     pub entity: Entity,
     pub param_num: usize,
 }
@@ -323,6 +381,20 @@ pub fn reload_sidebar(
             },
             TextColor(NODE_NAME_COLOR),
         ));
+        let sidebar_root = sidebar_entity;
+        let sidebar_entity = commands
+            .spawn((
+                Name::new("variable_sidebar_controls"),
+                VariableSidebarControls,
+                Node {
+                    width: percent(100.),
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ))
+            .id();
+        commands.entity(sidebar_root).add_child(sidebar_entity);
         let (maybe_random, maybe_scalar, maybe_transform, maybe_vector) =
             node_data.get(entity).unwrap();
         let observed_columns = plates
@@ -414,44 +486,6 @@ pub fn reload_sidebar(
                 }
             }
         }
-        if is_observed {
-            let node_id = node.0;
-            let raw_data = commands
-                .spawn((
-                    Name::new("view_column_distribution"),
-                    Button,
-                    Node {
-                        width: px(SIDEBAR_WIDTH * 0.75),
-                        min_height: px(30),
-                        padding: UiRect::axes(px(8), px(4)),
-                        border_radius: BorderRadius::MAX,
-                        flex_shrink: 0.,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        margin: px(4).bottom(),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_COLOR),
-                    children![(
-                        Pickable::IGNORE,
-                        Text::new("View distribution"),
-                        text_font(),
-                        TextColor(Color::WHITE)
-                    )],
-                ))
-                .observe(
-                    move |mut event: On<Pointer<Click>>, mut commands: Commands| {
-                        event.propagate(false);
-                        commands.trigger(OpenHistogramPanel {
-                            subject: HistogramSubject::ObservedData(node_id),
-                            clear_toasts: true,
-                        });
-                    },
-                )
-                .id();
-            commands.entity(sidebar_entity).add_child(raw_data);
-        }
-
         let delete_button = commands
             .spawn((
                 Name::new("delete_button"),
@@ -479,6 +513,32 @@ pub fn reload_sidebar(
             })
             .id();
         commands.entity(sidebar_entity).add_child(delete_button);
+        // Cover editable controls only; distribution inspection stays available.
+        let guard = commands
+            .spawn((
+                AnalysisControlGuard,
+                Name::new("analysis_sidebar_guard"),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0.),
+                    top: px(0.),
+                    width: percent(100.),
+                    height: percent(100.),
+                    display: Display::None,
+                    ..default()
+                },
+                ZIndex(10),
+                BackgroundColor(Color::NONE),
+            ))
+            .observe(|mut event: On<Pointer<Press>>, mut commands: Commands| {
+                event.propagate(false);
+                if event.button == bevy::picking::pointer::PointerButton::Primary {
+                    commands.trigger(crate::ui::editor::EditModel::Pencil);
+                }
+            })
+            .observe(|mut event: On<Pointer<Click>>| event.propagate(false))
+            .id();
+        commands.entity(sidebar_entity).add_child(guard);
     }
 }
 
@@ -505,22 +565,36 @@ pub fn delete_selected_node_on_backspace(
 pub fn delete_selected_node(
     _event: On<DeleteSelectedNode>,
     selected: Option<Single<Entity, With<Selected>>>,
-    mut random: Query<&mut RandomNode>,
-    mut compute: Query<&mut ComputeNode>,
-    mut plates: Query<&mut Plate>,
-    finished_links: Query<(Entity, &GraphLink), Without<UnfinishedLink>>,
-    unfinished_links: Query<(Entity, &GraphLink), With<UnfinishedLink>>,
     mut commands: Commands,
     inference_results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
     let Some(selected) = selected else {
         return;
     };
-    if global::graph_change_requires_confirmation(&mut commands, inference_results.as_deref(), None)
-    {
+    let node = *selected;
+    let apply = move |world: &mut World| {
+        let _ = world.run_system_cached_with(delete_node, node);
+    };
+    if global::graph_change_requires_confirmation(
+        &mut commands,
+        inference_results.as_deref(),
+        None,
+        apply,
+    ) {
         return;
     }
-    let node = *selected;
+    commands.queue(apply);
+}
+
+fn delete_node(
+    In(node): In<Entity>,
+    mut random: Query<&mut RandomNode>,
+    mut compute: Query<&mut ComputeNode>,
+    mut plates: Query<&mut Plate>,
+    finished_links: Query<(Entity, &GraphLink), Without<UnfinishedLink>>,
+    unfinished_links: Query<(Entity, &GraphLink), With<UnfinishedLink>>,
+    mut commands: Commands,
+) {
     if let Ok((_, link)) = finished_links.get(node) {
         if let Some(target) = link.to {
             if let Ok(mut n) = random.get_mut(target) {

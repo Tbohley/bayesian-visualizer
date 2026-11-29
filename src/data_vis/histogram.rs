@@ -158,6 +158,9 @@ pub(super) fn weighted_quantile_sorted(samples: &[WeightedSample], probability: 
 }
 
 pub(super) fn format_count(count: f64) -> String {
+    if count.abs() < 0.05 {
+        return "0".to_string();
+    }
     if (count - count.round()).abs() < 0.05 {
         format!("{count:.0}")
     } else {

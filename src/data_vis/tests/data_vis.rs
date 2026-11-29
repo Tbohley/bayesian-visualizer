@@ -690,7 +690,7 @@ fn selecting_all_indices_builds_a_full_linked_layer() {
 fn mapped_column_distribution_opens_before_compilation_and_reads_the_current_mapping() {
     use crate::Selected;
     use crate::graph::{Dataset, Plate, PlateBounds};
-    use crate::sidebar::{ReloadSidebar, RequiresCompilation, reload_sidebar};
+    use crate::sidebar::{ReloadSidebar, reload_sidebar};
     let mut app = App::new();
     app.init_resource::<HistogramBinCount>()
         .add_observer(open_histogram_panel)
@@ -731,19 +731,11 @@ fn mapped_column_distribution_opens_before_compilation_and_reads_the_current_map
         .id();
     app.world_mut().trigger(ReloadSidebar);
     app.world_mut().flush();
-    let action = app
-        .world_mut()
-        .query::<(Entity, &Name)>()
-        .iter(app.world())
-        .find(|(_, name)| name.as_str() == "view_column_distribution")
-        .unwrap()
-        .0;
-    assert!(app.world().get::<RequiresCompilation>(action).is_none());
     assert!(
-        app.world_mut()
-            .query::<&Text>()
+        !app.world_mut()
+            .query::<&Name>()
             .iter(app.world())
-            .any(|text| text.0 == "View distribution")
+            .any(|name| name.as_str() == "view_column_distribution")
     );
     for (column, expected) in [("first", vec![1., 2., 3.]), ("second", vec![10., 20., 30.])] {
         app.world_mut()

@@ -292,6 +292,20 @@ impl CompiledGraph {
 }
 
 impl InferenceRunner {
+    /// Extend a paused chain without resetting its RNG, trace, or adaptation.
+    pub fn extend_to(&mut self, target: usize) {
+        self.requested_samples = self.requested_samples.max(target);
+    }
+
+    /// Actual proposal outcomes recorded by Fugue, including warmup.
+    pub fn acceptance_counts(&self) -> (usize, usize) {
+        let adaptation = &self.chains[0].adaptation;
+        (
+            adaptation.accept_counts.values().sum(),
+            adaptation.total_counts.values().sum(),
+        )
+    }
+
     fn new(
         compiled: CompiledGraph,
         seed: u64,

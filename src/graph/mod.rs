@@ -41,7 +41,7 @@ pub struct Dataset {
     pub data: HashMap<String, Vec<f64>>,
 }
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct Plate {
     pub origin: Vec2,
     pub bounds: PlateBounds,

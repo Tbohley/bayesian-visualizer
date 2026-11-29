@@ -79,40 +79,28 @@ impl SidebarContent for RandomNode {
 }
 
 fn on_select_distribution(
-    event: On<Pointer<Press>>,
+    mut event: On<Pointer<Press>>,
     menu_items: Query<&ContextMenuItem>,
+    selected: Option<Single<Entity, (With<Selected>, With<RandomNode>)>>,
     mut commands: Commands,
-    selected: Option<Single<(Entity, &Selected)>>,
-    mut random_vars: Query<(&mut RandomNode, &Selected)>,
     inference_results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
-    let target = event.original_event_target();
-    if let Some(single) = selected {
-        let (entity, _selected_comp) = single.into_inner();
-
-        if let Ok(item) = menu_items.get(target) {
-            if crate::sidebar::global::graph_change_requires_confirmation(
-                &mut commands,
-                inference_results.as_deref(),
-                Some(event.pointer_location.position),
-            ) {
-                return;
-            }
-            //set distribution of node to new dist... or maybe on apply?
-            println!("Selected distribution {}", item.0);
-            let (mut random_var, _selected_comp) = random_vars.get_mut(entity).unwrap();
-            random_var.dist_type = item.0.clone();
-            random_var.params = distribution_params()
-                .get(&random_var.dist_type)
-                .unwrap()
-                .to_vec();
-            //buggy line, can panic, need to set to default params on dist change.
-            //refresh_var_dist(&mut random_var, &mut commands);
-
-            commands.trigger(CloseContextMenus);
-            commands.trigger(ReloadSidebar);
-        }
+    event.propagate(false);
+    let (Some(selected), Ok(item)) = (selected, menu_items.get(event.original_event_target()))
+    else {
+        return;
+    };
+    let edit = super::pending_edit::SidebarEdit::Distribution(*selected, item.0.clone());
+    let pending = edit.clone();
+    if global::graph_change_requires_confirmation(
+        &mut commands,
+        inference_results.as_deref(),
+        Some(event.pointer_location.position),
+        move |world| pending.apply(world),
+    ) {
+        return;
     }
+    commands.queue(edit);
 }
 
 pub fn on_open_distribution_menu(event: On<OpenDistributionMenu>, mut commands: Commands) {

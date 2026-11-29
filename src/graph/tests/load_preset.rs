@@ -181,3 +181,70 @@ fn discrete_presets_load_compile_and_complete_inference() {
         }
     }
 }
+
+#[test]
+fn fugue_gaussian_mixture_observes_generated_values_and_keeps_classes_latent() {
+    let preset = crate::constants::bundled_presets()
+        .into_iter()
+        .find(|preset| preset.id == "Fugue Gaussian Mixture")
+        .unwrap();
+    let dataset = Dataset::from_csv(
+        "fugue_gaussian_mixture.csv",
+        include_bytes!("../../../assets/data/fugue_gaussian_mixture.csv"),
+    )
+    .unwrap();
+    assert_eq!(dataset.n, 200);
+    assert!(dataset.data["x"].iter().all(|x| x.is_finite()));
+    assert!(
+        dataset.data["true_label"]
+            .iter()
+            .all(|label| *label == 0. || *label == 1.)
+    );
+    let datasets = Datasets {
+        datasets: vec![dataset],
+    };
+    validate_preset(&preset, &datasets).unwrap();
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .add_observer(crate::bevy_to_fugue::compilation::compile);
+    let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
+    let mut materials = app
+        .world_mut()
+        .remove_resource::<Assets<ColorMaterial>>()
+        .unwrap();
+    spawn_preset(
+        &preset,
+        &mut app.world_mut().commands(),
+        &mut meshes,
+        &mut materials,
+        &datasets,
+    );
+    app.world_mut().insert_resource(meshes);
+    app.world_mut().insert_resource(materials);
+    app.world_mut().flush();
+    app.world_mut().trigger(TriggerCompilation);
+    app.world_mut().flush();
+    let compiled = &app.world().resource::<GraphIRResource>().0;
+    assert!(
+        matches!(&compiled.graph().nodes[&3], crate::bayesian_core::NodeIR::Random { dist_type, .. } if dist_type == "Gamma")
+    );
+    let plate = &compiled.graph().plates[&6];
+    assert_eq!(plate.n, 200);
+    assert_eq!(plate.mapping.len(), 1);
+    assert_eq!(plate.mapping[&7], "x");
+    assert!(!plate.mapping.contains_key(&17));
+    assert_eq!(compiled.node_plate_path(17), Some(&[6][..]));
+    let result = compiled.run_inference(42, 8, 20).unwrap();
+    assert_eq!(result.n_samples, 8);
+    assert_eq!(result.samples_by_node[&17][0].len(), 200);
+    assert!(!result.samples_by_node.contains_key(&7));
+    assert!(
+        result
+            .traces
+            .iter()
+            .all(|trace| trace.total_log_weight().is_finite())
+    );
+}

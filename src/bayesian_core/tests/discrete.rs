@@ -295,3 +295,133 @@ fn categorical_normalizes_weights_without_changing_the_input() {
         / 2000.;
     assert!((frequency - 0.75).abs() < 0.04);
 }
+
+#[test]
+fn multiplex_routes_scalars_and_vectors_exactly_and_checks_classes() {
+    for branches in [
+        vec![Value::Real(1.5), Value::Real(-4.)],
+        vec![Value::Integer(2), Value::Integer(7)],
+        vec![
+            Value::RealVector(vec![1., 2.].into()),
+            Value::RealVector(vec![3., 4.].into()),
+        ],
+        vec![
+            Value::IntegerVector(vec![1, 2].into()),
+            Value::IntegerVector(vec![3, 4].into()),
+        ],
+    ] {
+        for class in 0..2 {
+            let inputs = vec![
+                Value::Integer(class),
+                branches[0].clone(),
+                branches[1].clone(),
+            ];
+            assert_eq!(
+                Operation::Multiplex.evaluate_values(&inputs).unwrap(),
+                branches[class as usize]
+            );
+        }
+    }
+    for class in [-1, 2, i64::MAX] {
+        assert!(
+            Operation::Multiplex
+                .evaluate_values(&[Value::Integer(class), Value::Real(0.), Value::Real(1.)])
+                .is_err()
+        );
+    }
+    assert!(
+        Operation::Multiplex
+            .evaluate_values(&[Value::Real(0.), Value::Real(1.)])
+            .is_err()
+    );
+    assert!(
+        Operation::Multiplex
+            .evaluate_values(&[Value::Integer(0)])
+            .is_err()
+    );
+    assert!(
+        Operation::Multiplex
+            .evaluate_values(&[Value::Integer(0), Value::Real(1.), Value::Integer(1)])
+            .is_err()
+    );
+    assert!(
+        Operation::Multiplex
+            .evaluate_values(&[
+                Value::Integer(0),
+                Value::RealVector(vec![1.].into()),
+                Value::RealVector(vec![1., 2.].into())
+            ])
+            .is_err()
+    );
+}
+
+#[test]
+fn multiplex_compilation_requires_categorical_and_exact_branch_count() {
+    let mut g = GraphIR::new();
+    c(&mut g, 1, Value::RealVector(vec![0.25, 0.75].into()));
+    c(&mut g, 2, Value::Real(0.));
+    c(&mut g, 3, Value::Integer(0));
+    rv(&mut g, 4, "Categorical", &[1]);
+    for inputs in [&[][..], &[3, 2, 2], &[4, 2], &[4, 2, 2, 2], &[4, 2, 3]] {
+        op(&mut g, 5, Operation::Multiplex, inputs);
+        assert!(g.clone().compile().is_err(), "{inputs:?}");
+    }
+    op(&mut g, 5, Operation::Multiplex, &[4, 2, 2]);
+    g.compile().unwrap();
+}
+
+#[test]
+fn multiplex_gaussian_mixture_posterior_matches_exact_enumeration() {
+    let mut g = GraphIR::new();
+    c(&mut g, 1, Value::RealVector(vec![0.25, 0.75].into()));
+    c(&mut g, 2, Value::Real(0.));
+    c(&mut g, 3, Value::Real(2.));
+    c(&mut g, 7, Value::Real(1.));
+    rv(&mut g, 4, "Categorical", &[1]);
+    // Class 0 deliberately maps to the second mean; mappings are user chosen.
+    op(&mut g, 5, Operation::Multiplex, &[4, 3, 2]);
+    rv(&mut g, 6, "Normal", &[5, 7]);
+    observe(&mut g, 6, 0.);
+    let compiled = g.compile().unwrap();
+    let result = compiled.run_inference(7, 12000, 300).unwrap();
+    let expected = 0.75 / (0.25 * (-2.0_f64).exp() + 0.75);
+    let actual = result.samples_by_node[&4].iter().map(|d| d[0]).sum::<f64>() / 12000.;
+    assert!((actual - expected).abs() < 0.025, "{actual} vs {expected}");
+    compiled
+        .posterior_predictive_sample(&result.traces[0])
+        .unwrap();
+}
+
+#[test]
+fn multiplex_routes_shared_random_branches_per_plate_row() {
+    use super::graph_checks::ModelResult;
+    let mut g = GraphIR::new();
+    c(&mut g, 1, Value::RealVector(vec![0.5, 0.5].into()));
+    c(&mut g, 2, Value::Real(0.));
+    c(&mut g, 3, Value::Real(1.));
+    rv(&mut g, 4, "Normal", &[2, 3]);
+    rv(&mut g, 5, "Normal", &[2, 3]);
+    rv(&mut g, 6, "Categorical", &[1]);
+    op(&mut g, 7, Operation::Multiplex, &[6, 5, 4]);
+    g.plates.insert(
+        100,
+        PlateIR {
+            id: 100,
+            n: 4,
+            nodes: vec![6, 7],
+            plates: vec![],
+            data: HashMap::from([("class".into(), vec![0., 1., 1., 0.])]),
+            mapping: HashMap::from([(6, "class".into())]),
+        },
+    );
+    let values = g.ancestral_sample().unwrap();
+    assert_eq!(
+        values[&7],
+        ModelResult::Plate(vec![
+            values[&5].clone(),
+            values[&4].clone(),
+            values[&4].clone(),
+            values[&5].clone(),
+        ])
+    );
+}

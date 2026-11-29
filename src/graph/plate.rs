@@ -3,11 +3,8 @@ use std::collections::{HashMap, HashSet};
 use super::{
     Plate, PlateBorder, PlateBounds, PlateDraft, PlateIndexHandle, PlateIndexLabel, Selected,
 };
-use crate::bevy_to_fugue::{GraphIRResource, InferenceStatusResource};
 use crate::constants::*;
-use crate::data_vis::{
-    HistogramSubject, LINKED_SELECTION_COLOR, OpenHistogramPanel, PlateIndexSelections,
-};
+use crate::data_vis::{LINKED_SELECTION_COLOR, PlateIndexSelections};
 use crate::nodes::{GraphNode, RandomNode, ScalarNode, SelectedIndicator};
 use crate::sidebar::ReloadSidebar;
 use bevy::prelude::*;
@@ -58,20 +55,12 @@ pub fn on_plate_drag_start(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    inference_results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
     if event.button != bevy::picking::pointer::PointerButton::Primary
         || reduced_view.active
-        || editor.tool != crate::ui::editor::Tool::Plate
+        || editor.effective_tool(&keys) != crate::ui::editor::Tool::Plate
         || keys.pressed(KeyCode::Space)
     {
-        return;
-    }
-    if crate::sidebar::global::graph_change_requires_confirmation(
-        &mut commands,
-        inference_results.as_deref(),
-        Some(event.pointer_location.position),
-    ) {
         return;
     }
     let Some(position) = event.hit.position else {
@@ -142,13 +131,9 @@ fn spawn_plate_handle(commands: &mut Commands, plate: Entity, size: Vec2) {
         .spawn((
             PlateIndexHandle,
             Sprite::from_color(PLATE_COLOR, Vec2::splat(24.0)),
-            Pickable {
-                should_block_lower: true,
-                is_hoverable: true,
-            },
+            Pickable::IGNORE,
             Transform::from_xyz(size.x / 2.0 - 12.0, -size.y / 2.0 + 12.0, 3.0),
         ))
-        .observe(on_plate_handle_click)
         .id();
     commands.entity(handle).with_child((
         PlateIndexLabel,
@@ -199,48 +184,6 @@ pub fn relabel_plates(
         {
             text.0.clone_from(label);
         }
-    }
-}
-
-fn on_plate_handle_click(
-    mut event: On<Pointer<Click>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    editor: Res<crate::ui::editor::Editor>,
-    mut commands: Commands,
-    parents: Query<&ChildOf, With<PlateIndexHandle>>,
-    node_ids: Query<&GraphNode, With<Plate>>,
-    selected: Option<Single<Entity, With<Selected>>>,
-    selection_indicators: Query<(Entity, &ChildOf), With<SelectedIndicator>>,
-    compiled: Option<Res<GraphIRResource>>,
-    inference: Option<Res<InferenceStatusResource>>,
-) {
-    if keys.pressed(KeyCode::Space) || editor.dragged || event.count != 1 {
-        return;
-    }
-    event.propagate(false);
-    let Ok(parent) = parents.get(event.event_target()) else {
-        return;
-    };
-    let plate = parent.parent();
-    if let Some(selected) = selected {
-        let selected = *selected;
-        commands.entity(selected).remove::<Selected>();
-        for (indicator, parent) in &selection_indicators {
-            if parent.parent() == selected {
-                commands.entity(indicator).despawn();
-            }
-        }
-    }
-    commands.entity(plate).insert(Selected);
-    commands.trigger(ReloadSidebar);
-    if inference.is_some()
-        && compiled.is_some()
-        && let Ok(id) = node_ids.get(plate)
-    {
-        commands.trigger(OpenHistogramPanel {
-            subject: HistogramSubject::PlateIndex(id.0),
-            clear_toasts: true,
-        });
     }
 }
 
@@ -354,7 +297,7 @@ fn add_plate_borders(
 fn on_completed_plate_drag(
     event: On<Pointer<Drag>>,
     reduced_view: Res<super::ReducedView>,
-    view: Option<Res<crate::ui::editor::EditorView>>,
+    view: Option<Res<crate::ui::editor::EditorMode>>,
     editor: Res<crate::ui::editor::Editor>,
     keys: Res<ButtonInput<KeyCode>>,
     projection: Single<&Projection, With<Camera2d>>,
@@ -365,9 +308,9 @@ fn on_completed_plate_drag(
     nodes: Query<(&GraphNode, &Transform), (Without<Plate>, Without<PlateDraft>)>,
 ) {
     if event.button != bevy::picking::pointer::PointerButton::Primary
-        || view.as_ref().is_some_and(|view| view.inspecting)
+        || view.as_ref().is_some_and(|view| view.is_analysis())
         || reduced_view.active
-        || editor.tool != crate::ui::editor::Tool::Select
+        || editor.effective_tool(&keys) != crate::ui::editor::Tool::Select
         || keys.pressed(KeyCode::Space)
     {
         return;
@@ -402,6 +345,10 @@ fn on_completed_plate_drag(
                 &mut commands,
                 Some(results),
                 Some(event.pointer_location.position),
+                {
+                    let pending = event.event().clone();
+                    move |world| world.trigger(pending)
+                },
             )
         {
             return;
@@ -417,11 +364,11 @@ fn on_completed_plate_drag(
 fn on_completed_plate_drag_end(
     event: On<Pointer<DragEnd>>,
     mut commands: Commands,
-    view: Option<Res<crate::ui::editor::EditorView>>,
+    view: Option<Res<crate::ui::editor::EditorMode>>,
     mut plates: Query<&mut Plate, Without<PlateDraft>>,
     nodes: Query<(Entity, &Transform), Or<(With<RandomNode>, With<ScalarNode>)>>,
 ) {
-    if view.as_ref().is_some_and(|view| view.inspecting) {
+    if view.as_ref().is_some_and(|view| view.is_analysis()) {
         return;
     }
     let Ok(mut plate) = plates.get_mut(event.event_target()) else {
@@ -498,11 +445,12 @@ pub fn on_plate_drag(
 }
 
 pub fn on_plate_drag_end(
-    _event: On<Pointer<DragEnd>>,
+    event: On<Pointer<DragEnd>>,
     mut commands: Commands,
     plate: Option<Single<(Entity, &mut Plate), With<PlateDraft>>>,
     nodes: Query<(Entity, &Transform), Or<(With<RandomNode>, With<ScalarNode>)>>,
     graph_nodes: Query<&GraphNode>,
+    inference: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
     let Some(plate) = plate else {
         return;
@@ -520,6 +468,19 @@ pub fn on_plate_drag_end(
             {
                 plate.mapping.insert(node_entity, "unobserved".to_string());
             }
+        }
+
+        let pending = plate.clone();
+        if crate::sidebar::global::graph_change_requires_confirmation(
+            &mut commands,
+            inference.as_deref(),
+            Some(event.pointer_location.position),
+            move |world| {
+                let _ = world.run_system_cached_with(create_plate, pending);
+            },
+        ) {
+            commands.entity(entity).despawn();
+            return;
         }
 
         commands
@@ -566,3 +527,17 @@ fn on_plate_click(
 #[cfg(test)]
 #[path = "tests/plate.rs"]
 mod tests;
+
+fn create_plate(
+    In(plate): In<Plate>,
+    mut commands: Commands,
+    graph_nodes: Query<&GraphNode>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let mut id = 1;
+    while graph_nodes.iter().any(|node| node.0 == id) {
+        id += 1;
+    }
+    spawn_completed_plate(&mut commands, id, plate, &mut meshes, &mut materials);
+}

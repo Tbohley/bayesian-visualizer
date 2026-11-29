@@ -71,7 +71,31 @@ pub(super) fn discrete_stats(
     histogram: &Histogram,
     samples: &[WeightedSample],
 ) -> Entity {
-    let total = effective_count(samples);
+    discrete_stats_impl(
+        commands,
+        label,
+        histogram,
+        samples,
+        effective_count(samples),
+    )
+}
+
+pub(super) fn discrete_stats_from_count(
+    commands: &mut Commands,
+    label: &str,
+    histogram: &Histogram,
+    total: f64,
+) -> Entity {
+    discrete_stats_impl(commands, label, histogram, &[], total)
+}
+
+fn discrete_stats_impl(
+    commands: &mut Commands,
+    label: &str,
+    histogram: &Histogram,
+    samples: &[WeightedSample],
+    total: f64,
+) -> Entity {
     let mode = histogram
         .bins
         .iter()

@@ -44,18 +44,55 @@ pub struct Editor {
     pub panning: bool,
     pub dragged: bool,
 }
+impl Editor {
+    pub fn effective_tool(&self, keys: &ButtonInput<KeyCode>) -> Tool {
+        if self.tool == Tool::Select && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+        {
+            Tool::Edge
+        } else {
+            self.tool
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct Toolbar;
 #[derive(Component)]
 struct EditModelButton;
-#[derive(Resource, Default)]
-pub struct EditorView {
-    pub inspecting: bool,
+#[derive(Component)]
+struct AnalysisZoomControls;
+#[derive(Component)]
+struct ModeIcon;
+#[derive(Component)]
+struct ModeTooltip;
+#[derive(Resource)]
+struct ModeIcons {
+    pencil: Handle<Image>,
+    analysis: Handle<Image>,
+}
+/// Interaction mode is independent of whether retained inference results exist.
+/// Editing permits graph manipulation; Analysis permits inspection and navigation.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorMode {
+    #[default]
+    Editing,
+    Analysis,
+}
+
+impl EditorMode {
+    pub fn is_analysis(&self) -> bool {
+        *self == Self::Analysis
+    }
 }
 #[derive(Event)]
 pub struct InspectModel;
 #[derive(Event)]
-pub struct EditModel;
+pub enum EditModel {
+    /// Request editing; inference draws must be discarded before switching.
+    Pencil,
+    /// Results have been discarded; preserve context for the pending graph edit.
+    ConfirmedChange,
+}
 #[derive(Component)]
 struct ToolHint;
 #[derive(Component)]
@@ -87,6 +124,7 @@ struct LinkCursors {
 enum Action {
     Grip,
     Edit,
+    Analyze,
     Tool(Tool),
     NodeType,
     Undo,
@@ -110,10 +148,11 @@ pub struct EditorPlugin;
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Editor>()
-            .init_resource::<EditorView>()
+            .init_resource::<EditorMode>()
             .init_resource::<PalettePosition>()
             .init_resource::<NodeDrag>()
             .init_resource::<DismissedHint>()
+            .add_observer(clear_canvas_focus)
             .add_observer(open_node_type_menu)
             .add_observer(inspect_model)
             .add_observer(edit_model)
@@ -138,7 +177,9 @@ impl Plugin for EditorPlugin {
                     update_toolbar,
                     position_toolbar,
                     update_edit_button,
-                    update_editor_cursor,
+                    update_mode_toggle,
+                    crate::sidebar::update_analysis_controls,
+                    update_editor_cursor.after(editor_keys),
                     update_edge_preview,
                     highlight_edges,
                     update_node_adder,
@@ -150,16 +191,20 @@ impl Plugin for EditorPlugin {
 
 fn inspect_model(
     _: On<InspectModel>,
-    mut view: ResMut<EditorView>,
+    mut view: ResMut<EditorMode>,
     mut editor: ResMut<Editor>,
     mut drag: ResMut<NodeDrag>,
     mut commands: Commands,
     unfinished: Query<Entity, Or<(With<UnfinishedLink>, With<PlateDraft>, With<NodeDragGhost>)>>,
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
 ) {
-    view.inspecting = true;
+    *view = EditorMode::Analysis;
     editor.tool = Tool::Select;
     editor.panning = false;
     drag.active = None;
+    if let Some(mut focus) = focus {
+        focus.clear();
+    }
     for entity in &unfinished {
         commands.entity(entity).despawn();
     }
@@ -167,18 +212,35 @@ fn inspect_model(
 }
 
 fn edit_model(
-    _: On<EditModel>,
-    mut view: ResMut<EditorView>,
+    event: On<EditModel>,
+    mut view: ResMut<EditorMode>,
     mut editor: ResMut<Editor>,
     mut palette: ResMut<PalettePosition>,
     mut commands: Commands,
     sidebars: Query<Entity, With<crate::sidebar::LocalSidebar>>,
     selected: Query<Entity, With<Selected>>,
     indicators: Query<Entity, With<SelectedIndicator>>,
+    results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
+    job: Option<Res<crate::bevy_to_fugue::InferenceJob>>,
 ) {
-    view.inspecting = false;
-    editor.tool = Tool::Select;
+    if matches!(event.event(), EditModel::Pencil) && (results.is_some() || job.is_some()) {
+        crate::sidebar::confirmation::request_editing_mode(&mut commands, None, |world| {
+            world.trigger(crate::sidebar::ReloadSidebar);
+        });
+        return;
+    }
+    *view = EditorMode::Editing;
+    editor.panning = false;
+    editor.dragged = false;
     palette.offset = Vec2::ZERO;
+    // A confirmed edit retains its original selection, tool and link endpoints.
+    // They may be needed by the pending action that is applied immediately next.
+    if matches!(event.event(), EditModel::ConfirmedChange) {
+        commands.trigger(crate::data_vis::CloseHistogramPanel);
+        commands.trigger(CloseContextMenus);
+        return;
+    }
+    editor.tool = Tool::Select;
     for entity in &selected {
         commands.entity(entity).remove::<Selected>();
     }

@@ -85,6 +85,7 @@ pub fn compute_params(operation: &Operation) -> Vec<ParamValue> {
         Operation::Divide => vec![ParamValue("dividend", None), ParamValue("divisor", None)],
         Operation::Power => vec![ParamValue("base", None), ParamValue("exponent", None)],
         Operation::Index => vec![ParamValue("values", None), ParamValue("index", None)],
+        Operation::Multiplex => vec![ParamValue("selector", None)],
         Operation::Collect => vec![ParamValue("element", None), ParamValue("element", None)],
         operation if operation.requires_vector() => vec![ParamValue("values", None)],
         _ => vec![ParamValue("input", None)],

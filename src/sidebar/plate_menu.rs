@@ -173,58 +173,28 @@ pub(super) fn selector_button<'a>(
 }
 
 fn on_select_dataset(
-    event: On<Pointer<Press>>,
+    mut event: On<Pointer<Press>>,
     menu_items: Query<&ContextMenuItem>,
+    selected: Option<Single<Entity, (With<Selected>, With<Plate>)>>,
     mut commands: Commands,
-    selected: Option<Single<Entity, With<Selected>>>,
-    mut plates: Query<&mut Plate>,
-    datasets: Res<Datasets>,
     inference_results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
-    let Some(selected) = selected else {
+    event.propagate(false);
+    let (Some(selected), Ok(item)) = (selected, menu_items.get(event.original_event_target()))
+    else {
         return;
     };
-    let Ok(item) = menu_items.get(event.original_event_target()) else {
-        return;
-    };
-    let Ok(mut plate) = plates.get_mut(*selected) else {
-        return;
-    };
-    if crate::sidebar::global::graph_change_requires_confirmation(
+    let edit = super::pending_edit::SidebarEdit::Dataset(*selected, item.0.clone());
+    let pending = edit.clone();
+    if global::graph_change_requires_confirmation(
         &mut commands,
         inference_results.as_deref(),
         Some(event.pointer_location.position),
+        move |world| pending.apply(world),
     ) {
         return;
     }
-
-    if item.0 == "No dataset" {
-        plate.data.name = item.0.clone();
-        plate.data.data.clear();
-        plate
-            .mapping
-            .values_mut()
-            .for_each(|mapping| *mapping = "unobserved".into());
-        commands.trigger(CloseContextMenus);
-        commands.trigger(ReloadSidebar);
-        return;
-    }
-    let Some(dataset) = datasets
-        .datasets
-        .iter()
-        .find(|dataset| dataset.name == item.0)
-    else {
-        warn!("Selected dataset '{}' is no longer available", item.0);
-        return;
-    };
-
-    println!("Selected dataset {}", dataset.name);
-    plate.data = dataset.clone();
-    for mapping in plate.mapping.values_mut() {
-        *mapping = "unobserved".to_string();
-    }
-    commands.trigger(CloseContextMenus);
-    commands.trigger(ReloadSidebar);
+    commands.queue(edit);
 }
 
 pub fn on_open_dataset_menu(
@@ -254,34 +224,30 @@ pub fn on_open_dataset_menu(
 }
 
 fn on_select_plate_mapping(
-    event: On<Pointer<Press>>,
+    mut event: On<Pointer<Press>>,
     menu_items: Query<&ContextMenuItem>,
-    mut commands: Commands,
-    mut plates: Query<&mut Plate>,
     mapping_menus: Query<&PlateMappingMenu>,
+    mut commands: Commands,
     inference_results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
 ) {
-    let Ok(item) = menu_items.get(event.original_event_target()) else {
+    event.propagate(false);
+    let (Ok(item), Ok(menu)) = (
+        menu_items.get(event.original_event_target()),
+        mapping_menus.get(event.event_target()),
+    ) else {
         return;
     };
-    let Ok(mapping_menu) = mapping_menus.get(event.event_target()) else {
-        return;
-    };
-    let Ok(mut plate) = plates.get_mut(mapping_menu.plate) else {
-        return;
-    };
-
-    if crate::sidebar::global::graph_change_requires_confirmation(
+    let edit = super::pending_edit::SidebarEdit::Mapping(menu.plate, menu.node, item.0.clone());
+    let pending = edit.clone();
+    if global::graph_change_requires_confirmation(
         &mut commands,
         inference_results.as_deref(),
         Some(event.pointer_location.position),
+        move |world| pending.apply(world),
     ) {
         return;
     }
-
-    plate.mapping.insert(mapping_menu.node, item.0.clone());
-    commands.trigger(CloseContextMenus);
-    commands.trigger(ReloadSidebar);
+    commands.queue(edit);
 }
 
 #[derive(Component)]

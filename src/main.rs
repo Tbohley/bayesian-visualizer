@@ -57,6 +57,11 @@ fn setup(
     commands.insert_resource(Datasets {
         datasets: vec![
             Dataset::from_csv(
+                "fugue_gaussian_mixture.csv",
+                include_bytes!("../assets/data/fugue_gaussian_mixture.csv"),
+            )
+            .expect("Gaussian mixture data should be valid"),
+            Dataset::from_csv(
                 "SATandGPA.csv",
                 include_bytes!("../assets/data/SATandGPA.csv"),
             )
@@ -116,6 +121,9 @@ fn main() {
         .add_observer(show_compilation_error_markers)
         .add_observer(clear_toasts)
         .add_observer(compile)
+        .add_observer(bevy_to_fugue::inference::delete_inference_results)
+        .add_observer(bevy_to_fugue::inference::restart_inference)
+        .add_observer(bevy_to_fugue::inference::process_inference_request)
         .add_observer(set_inference_controls_enabled)
         .add_observer(delete_selected_node)
         .add_observer(reload_sidebar)
@@ -123,6 +131,19 @@ fn main() {
         .add_observer(open_joint_distribution_view)
         .add_observer(close_histogram_panel)
         .add_systems(Update, sidebar::collect_menu::animate_drag)
+        .add_systems(
+            Update,
+            data_vis::categorical::poll_category_selections
+                .before(update_histogram_selection_controls),
+        )
+        .add_systems(
+            Update,
+            data_vis::joint_data::poll_joint_selections.before(update_histogram_selection_controls),
+        )
+        .add_systems(
+            Update,
+            nodes::multiplex::sync_multiplex_inputs.before(invalidate_compilation_on_graph_change),
+        )
         .add_systems(Startup, (setup, load_global_sidebar))
         .add_systems(
             Update,

@@ -1,15 +1,50 @@
 //! Tool palette layout, actions, and hints.
 use super::*;
 
-pub(super) fn update_edit_button(
-    view: Res<EditorView>,
-    mut button: Single<&mut Node, With<EditModelButton>>,
+pub(super) fn update_mode_toggle(
+    mode: Res<EditorMode>,
+    icons: Res<ModeIcons>,
+    mut icon: Single<&mut ImageNode, With<ModeIcon>>,
+    button: Single<&Interaction, With<EditModelButton>>,
+    window: Single<&Window>,
+    mut tooltip: Single<(&mut Node, &mut Text), With<ModeTooltip>>,
 ) {
-    button.display = if view.inspecting {
-        Display::Flex
+    icon.image = if mode.is_analysis() {
+        icons.analysis.clone()
     } else {
-        Display::None
+        icons.pencil.clone()
     };
+    let (node, text) = &mut *tooltip;
+    text.0 = if mode.is_analysis() {
+        "switch to edit mode"
+    } else {
+        "run inference to enter analysis mode"
+    }
+    .into();
+    node.display = Display::None;
+    if **button == Interaction::Hovered {
+        if let Some(cursor) = window.cursor_position() {
+            node.display = Display::Flex;
+            node.left = px((cursor.x + 14.).min((window.width() - 260.).max(0.)));
+            node.top = px(cursor.y + 18.);
+        }
+    }
+}
+
+pub(super) fn update_edit_button(
+    view: Res<EditorMode>,
+    mut controls: Query<
+        (&mut Node, Has<EditModelButton>),
+        Or<(With<EditModelButton>, With<AnalysisZoomControls>)>,
+    >,
+) {
+    for (mut node, mode_button) in &mut controls {
+        node.display = if mode_button || view.is_analysis() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
 }
 
 pub(super) fn spawn_toolbar(
@@ -17,6 +52,43 @@ pub(super) fn spawn_toolbar(
     mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
 ) {
+    commands.spawn((
+        crate::sidebar::AnalysisSidebarShade,
+        Name::new("analysis_sidebar_shade"),
+        Pickable::IGNORE,
+        GlobalZIndex(95),
+        BackgroundColor(Color::srgba(0.32, 0.33, 0.35, 0.28)),
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(0.),
+            top: px(0.),
+            width: px(SIDEBAR_WIDTH),
+            height: percent(100.),
+            display: Display::None,
+            ..default()
+        },
+    ));
+    commands.insert_resource(ModeIcons {
+        pencil: images.add(icon_image(Action::Edit)),
+        analysis: images.add(icon_image(Action::Analyze)),
+    });
+    commands.spawn((
+        ModeTooltip,
+        Name::new("mode_switch_tooltip"),
+        Pickable::IGNORE,
+        GlobalZIndex(2000),
+        Text::new("run inference to enter analysis mode"),
+        font(13.),
+        TextColor(Color::WHITE),
+        BackgroundColor(Color::srgba(0.10, 0.12, 0.15, 0.95)),
+        Node {
+            position_type: PositionType::Absolute,
+            display: Display::None,
+            padding: UiRect::axes(px(8.), px(5.)),
+            border_radius: BorderRadius::all(px(4.)),
+            ..default()
+        },
+    ));
     commands.insert_resource(LinkCursors {
         start: assets.load(CURSOR_LINK_START),
         finish: assets.load(CURSOR_FINISH_LINK),
@@ -47,6 +119,7 @@ pub(super) fn spawn_toolbar(
             BackgroundColor(Color::srgb(0.98, 0.985, 1.)),
             BorderColor::all(Color::srgb(0.82, 0.85, 0.90)),
             children![(
+                ModeIcon,
                 ImageNode::new(images.add(icon_image(Action::Edit))),
                 Node {
                     width: px(22),
@@ -58,6 +131,61 @@ pub(super) fn spawn_toolbar(
         ))
         .observe(toolbar_action)
         .observe(|mut e: On<Pointer<Press>>| e.propagate(false));
+    let analysis_zoom = commands
+        .spawn((
+            AnalysisZoomControls,
+            Name::new("Analysis zoom controls"),
+            GlobalZIndex(50),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(SIDEBAR_WIDTH + 60.),
+                top: px(12.),
+                display: Display::None,
+                column_gap: px(4),
+                padding: px(3).all(),
+                border: px(1).all(),
+                border_radius: BorderRadius::all(px(9)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.98, 0.985, 1.)),
+            BorderColor::all(Color::srgb(0.82, 0.85, 0.90)),
+        ))
+        .observe(|mut e: On<Pointer<Press>>| e.propagate(false))
+        .observe(|mut e: On<Pointer<Click>>| e.propagate(false))
+        .id();
+    for (action, tip) in [
+        (Action::ZoomOut, "zoom out"),
+        (Action::ZoomIn, "zoom in"),
+        (Action::Fit, "fit model"),
+    ] {
+        let button = commands
+            .spawn((
+                Button,
+                ToolButton { action, tip },
+                Name::new(format!("Analysis {tip}")),
+                Node {
+                    width: px(32),
+                    height: px(32),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::all(px(6)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                children![(
+                    ImageNode::new(images.add(icon_image(action))),
+                    Node {
+                        width: px(22),
+                        height: px(22),
+                        ..default()
+                    },
+                    Pickable::IGNORE
+                )],
+            ))
+            .observe(toolbar_action)
+            .id();
+        commands.entity(analysis_zoom).add_child(button);
+    }
     let toolbar = commands
         .spawn((
             Toolbar,
@@ -270,6 +398,7 @@ fn toolbar_action(
     unfinished: Query<Entity, With<UnfinishedLink>>,
     drag: Res<NodeDrag>,
     palette: Single<(&Node, &ComputedNode), With<Toolbar>>,
+    mode: Res<EditorMode>,
 ) {
     event.propagate(false);
     if event.button != bevy::picking::pointer::PointerButton::Primary {
@@ -282,9 +411,12 @@ fn toolbar_action(
         return;
     }
     match button.action {
+        Action::Analyze => {}
         Action::Grip => {}
         Action::Edit => {
-            commands.trigger(EditModel);
+            if mode.is_analysis() {
+                commands.trigger(EditModel::Pencil);
+            }
         }
         Action::Tool(tool) => {
             editor.tool = tool;
@@ -386,7 +518,8 @@ pub(super) fn update_toolbar(
         } else {
             Color::NONE
         };
-        if *i == Interaction::Hovered
+        if b.action != Action::Edit
+            && *i == Interaction::Hovered
             && dismissed.0 != Some(b.action)
             && menus.is_empty()
             && drag.active.is_none()
@@ -436,7 +569,7 @@ pub(super) fn position_toolbar(
     window: Single<&Window>,
     mut pos: ResMut<PalettePosition>,
     mut toolbar: Single<(&mut Node, &ComputedNode), With<Toolbar>>,
-    view: Res<EditorView>,
+    view: Res<EditorMode>,
     sidebars: Query<&Node, (With<crate::sidebar::LocalSidebar>, Without<Toolbar>)>,
     histograms: Query<
         &Node,
@@ -446,7 +579,7 @@ pub(super) fn position_toolbar(
         ),
     >,
 ) {
-    if view.inspecting {
+    if view.is_analysis() {
         toolbar.0.display = Display::None;
         return;
     }

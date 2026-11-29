@@ -105,7 +105,8 @@ pub fn on_canvas_drag_start(
 ) {
     editor.panning = event.button == bevy::picking::pointer::PointerButton::Primary
         && (keys.pressed(KeyCode::Space)
-            || (canvas.contains(event.event_target()) && editor.tool == Tool::Select));
+            || (canvas.contains(event.event_target())
+                && editor.effective_tool(&keys) == Tool::Select));
     editor.dragged = false;
 }
 

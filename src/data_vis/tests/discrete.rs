@@ -205,7 +205,15 @@ fn categorical_bin_clicks_toggle_multiple_categories_including_empty_bins() {
         plot.highlighted_bins.as_ref().unwrap()[2].count,
         plot.bins[2].count
     );
-    assert_eq!(plot.samples.len(), 500);
+    assert!(plot.samples.is_empty());
+    assert_eq!(
+        app.world()
+            .resource::<InferenceResultResource>()
+            .0
+            .samples_by_node[&id]
+            .len(),
+        500
+    );
     categorical_click(&mut app, 2);
     categorical_click(&mut app, 1);
     assert!(

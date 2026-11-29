@@ -1,12 +1,16 @@
 //! Shared plot state and public entry points for posterior visualization.
+pub(crate) mod categorical;
 mod discrete;
 use discrete::*;
+mod class_stack;
 mod controls;
 mod histogram;
 mod histogram_view;
 mod joint;
+pub(crate) mod joint_data;
 mod panels;
 mod samples;
+pub(crate) mod selection_stats;
 
 pub use controls::{
     apply_typed_histogram_bin_count, deselect_histogram_selection,
@@ -19,7 +23,6 @@ pub use panels::{close_histogram_panel, open_histogram_panel};
 use controls::*;
 use histogram::*;
 use histogram_view::*;
-use panels::*;
 use samples::*;
 
 use crate::bayesian_core::shared_dimension_positions;
@@ -180,6 +183,11 @@ pub struct SampleSelection {
 
 #[derive(Clone, Debug)]
 pub enum SelectionSource {
+    Category {
+        node_id: u32,
+        class: usize,
+        data: categorical::CategoryData,
+    },
     Histogram {
         node_id: u32,
         lower: f64,
@@ -200,6 +208,14 @@ impl SampleSelections {
 
 impl SampleSelection {
     fn point_count(&self) -> usize {
+        if let SelectionSource::Category { class, data, .. } = &self.source {
+            return data
+                .counts
+                .chunks(data.classes)
+                .map(|row| row[*class] as usize)
+                .sum();
+        }
+
         self.draws_by_instance.values().map(HashSet::len).sum()
     }
 }
@@ -207,6 +223,11 @@ impl SampleSelection {
 impl SelectionSource {
     fn histogram_range_for(&self, node_id: u32) -> Option<(f64, f64)> {
         match self {
+            Self::Category {
+                node_id: source,
+                class,
+                ..
+            } if *source == node_id => Some((*class as f64 - 0.5, *class as f64 + 0.5)),
             Self::Histogram {
                 node_id: source,
                 lower,
@@ -215,6 +236,12 @@ impl SelectionSource {
             _ => None,
         }
     }
+}
+
+#[derive(Resource)]
+pub(crate) struct InferredClassPage {
+    pub pair: (u32, u32),
+    pub page: usize,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -232,11 +259,11 @@ struct JointPlot {
     y_node_id: u32,
     x_domain: HistogramDomain,
     y_domain: HistogramDomain,
-    points: Vec<JointSample>,
-    context_plate_ids: Vec<u32>,
-    context_instance_paths: Vec<Vec<usize>>,
+    data: joint_data::JointData,
+    category_counts: Option<Vec<u64>>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 struct JointSample {
     context_instance: usize,

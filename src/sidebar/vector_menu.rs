@@ -7,7 +7,7 @@ pub struct VectorValuesTextbox {
     pub element: ScalarType,
 }
 
-#[derive(Event)]
+#[derive(Event, Clone)]
 pub struct ApplyVectorValues {
     pub node: Entity,
     pub element: ScalarType,
@@ -123,7 +123,10 @@ pub fn apply_vector_values(
     if vector.elements == elements {
         return;
     }
-    if global::graph_change_requires_confirmation(&mut commands, inference.as_deref(), None) {
+    if global::graph_change_requires_confirmation(&mut commands, inference.as_deref(), None, {
+        let edit = event.event().clone();
+        move |world| world.trigger(edit)
+    }) {
         return;
     }
     vector.elements = elements;

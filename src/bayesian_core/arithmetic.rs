@@ -4,6 +4,24 @@ use crate::nodes::Operation;
 
 impl Operation {
     pub(crate) fn output_type(&self, inputs: &[ValueType]) -> Result<ValueType, String> {
+        if *self == Self::Multiplex {
+            let Some((selector, branches)) = inputs.split_first() else {
+                return Err("Multiplex requires a categorical selector and branch inputs".into());
+            };
+            if *selector != ValueType::INTEGER || branches.is_empty() {
+                return Err(
+                    "Multiplex requires an integer categorical selector and at least one branch"
+                        .into(),
+                );
+            }
+            let output = branches[0];
+            if branches.iter().any(|branch| *branch != output) {
+                return Err(
+                    "Multiplex branches must have matching value types and vector lengths".into(),
+                );
+            }
+            return Ok(output);
+        }
         if *self == Self::Index {
             return match inputs {
                 [
@@ -124,6 +142,17 @@ impl Operation {
             input.validate()?;
         }
         let result = match self {
+            Self::Multiplex => {
+                let Value::Integer(class) = inputs[0] else {
+                    unreachable!()
+                };
+                let index = usize::try_from(class)
+                    .map_err(|_| "Multiplex class must be nonnegative".to_string())?;
+                inputs[1..]
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| "Multiplex class is out of range".to_string())?
+            }
             Self::Index => {
                 let Value::Integer(index) = inputs[1] else {
                     unreachable!()

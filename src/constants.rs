@@ -249,6 +249,230 @@ pub fn bundled_presets() -> Vec<GraphPreset> {
             }],
         },
         GraphPreset {
+            id: "Fugue Gaussian Mixture",
+            title: "Fugue Gaussian Mixture",
+            description: "Learn two Gaussian components and latent class assignments from 200 synthetic scalar observations generated with seed 42: weights 0.4/0.6, means -1/+1, and standard deviations 0.35/0.5. The CSV includes true labels for reference; only x is observed.",
+            study_condition: None,
+            nodes: vec![
+                PresetNode::Random {
+                    id: 1,
+                    position: [164.91014, 32.273453],
+                    name: Some("pi1"),
+                    distribution: "Beta",
+                    parameters: vec![
+                        PresetParameter {
+                            name: "alpha",
+                            source: Some(10),
+                        },
+                        PresetParameter {
+                            name: "beta",
+                            source: Some(11),
+                        },
+                    ],
+                },
+                PresetNode::Random {
+                    id: 2,
+                    position: [10.796875, 84.83595],
+                    name: Some("mu1"),
+                    distribution: "Normal",
+                    parameters: vec![
+                        PresetParameter {
+                            name: "mean",
+                            source: Some(13),
+                        },
+                        PresetParameter {
+                            name: "std_dev",
+                            source: Some(12),
+                        },
+                    ],
+                },
+                PresetNode::Random {
+                    id: 3,
+                    position: [97.20312, 79.10547],
+                    name: Some("sig1"),
+                    distribution: "Gamma",
+                    parameters: vec![
+                        PresetParameter {
+                            name: "shape",
+                            source: Some(10),
+                        },
+                        PresetParameter {
+                            name: "rate",
+                            source: Some(11),
+                        },
+                    ],
+                },
+                PresetNode::Random {
+                    id: 4,
+                    position: [199.01953, 87.761734],
+                    name: Some("mu2"),
+                    distribution: "Normal",
+                    parameters: vec![
+                        PresetParameter {
+                            name: "mean",
+                            source: Some(13),
+                        },
+                        PresetParameter {
+                            name: "std_dev",
+                            source: Some(12),
+                        },
+                    ],
+                },
+                PresetNode::Random {
+                    id: 5,
+                    position: [277.16016, 86.796875],
+                    name: Some("sig2"),
+                    distribution: "Gamma",
+                    parameters: vec![
+                        PresetParameter {
+                            name: "shape",
+                            source: Some(11),
+                        },
+                        PresetParameter {
+                            name: "rate",
+                            source: Some(10),
+                        },
+                    ],
+                },
+                PresetNode::Random {
+                    id: 7,
+                    position: [147.66797, -202.97653],
+                    name: None,
+                    distribution: "Normal",
+                    parameters: vec![
+                        PresetParameter {
+                            name: "mean",
+                            source: Some(8),
+                        },
+                        PresetParameter {
+                            name: "std_dev",
+                            source: Some(9),
+                        },
+                    ],
+                },
+                PresetNode::Compute {
+                    id: 8,
+                    position: [70.65236, -106.39455],
+                    operation: Operation::Multiplex,
+                    parameters: vec![
+                        PresetParameter {
+                            name: "selector",
+                            source: Some(17),
+                        },
+                        PresetParameter {
+                            name: "class",
+                            source: Some(2),
+                        },
+                        PresetParameter {
+                            name: "class",
+                            source: Some(4),
+                        },
+                    ],
+                },
+                PresetNode::Compute {
+                    id: 9,
+                    position: [221.5547, -135.2344],
+                    operation: Operation::Multiplex,
+                    parameters: vec![
+                        PresetParameter {
+                            name: "selector",
+                            source: Some(17),
+                        },
+                        PresetParameter {
+                            name: "class",
+                            source: Some(3),
+                        },
+                        PresetParameter {
+                            name: "class",
+                            source: Some(5),
+                        },
+                    ],
+                },
+                PresetNode::Scalar {
+                    id: 10,
+                    position: [20.480473, 309.71878],
+                    value: 1.0,
+                    name: None,
+                },
+                PresetNode::Scalar {
+                    id: 11,
+                    position: [60.515625, 307.95706],
+                    value: 1.0,
+                    name: None,
+                },
+                PresetNode::Scalar {
+                    id: 12,
+                    position: [-71.210945, 197.76173],
+                    value: 0.5,
+                    name: None,
+                },
+                PresetNode::Scalar {
+                    id: 13,
+                    position: [-63.121094, 236.70705],
+                    value: 0.0,
+                    name: None,
+                },
+                PresetNode::Compute {
+                    id: 14,
+                    position: [142.95313, -48.648453],
+                    operation: Operation::Collect,
+                    parameters: vec![
+                        PresetParameter {
+                            name: "element",
+                            source: Some(1),
+                        },
+                        PresetParameter {
+                            name: "element",
+                            source: Some(15),
+                        },
+                    ],
+                },
+                PresetNode::Compute {
+                    id: 15,
+                    position: [207.0039, -62.050766],
+                    operation: Operation::Subtract,
+                    parameters: vec![
+                        PresetParameter {
+                            name: "first",
+                            source: Some(16),
+                        },
+                        PresetParameter {
+                            name: "second",
+                            source: Some(1),
+                        },
+                    ],
+                },
+                PresetNode::Scalar {
+                    id: 16,
+                    position: [269.46875, -62.7422],
+                    value: 1.0,
+                    name: None,
+                },
+                PresetNode::Random {
+                    id: 17,
+                    position: [145.74217, -106.88279],
+                    name: Some("z"),
+                    distribution: "Categorical",
+                    parameters: vec![PresetParameter {
+                        name: "probabilities",
+                        source: Some(14),
+                    }],
+                },
+            ],
+            plates: vec![PresetPlate {
+                id: 6,
+                bounds: PresetBounds {
+                    min: [11.804697, -244.66797],
+                    max: [332.60156, -20.00782],
+                },
+                dataset_id: "fugue_gaussian_mixture.csv",
+                mapping: vec![PresetMapping {
+                    node: 7,
+                    column: "x",
+                }],
+            }],
+        },
+        GraphPreset {
             id: "poly_reg",
             title: "Quadratic Regression",
             description: "Replace me",

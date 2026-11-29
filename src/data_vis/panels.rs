@@ -20,6 +20,9 @@ pub fn open_histogram_panel(
     )>,
     node_labels: Query<(&ChildOf, &Text2d), With<NodeLabel>>,
     plates: Query<(&GraphNode, &crate::graph::Plate)>,
+    mut categorical: Local<super::categorical::CategoricalCache>,
+    mut observed_links: Local<ObservedLinkCache>,
+    joint: Option<Single<&JointDistributionView>>,
 ) {
     let requested_bin_count = bin_count_setting.0.clamp(1, MAX_HISTOGRAM_BINS);
     if event.clear_toasts {
@@ -63,9 +66,17 @@ pub fn open_histogram_panel(
             graph.as_deref(),
             live_source,
             plate_selections.as_deref(),
+            selections.as_deref(),
+            inference_results.as_ref().map(|results| &results.0),
+            selections.as_ref().map_or(0, |s| s.last_changed().get()),
+            &mut observed_links,
             node_id,
             &label,
             requested_bin_count,
+            &mut categorical,
+            joint
+                .as_ref()
+                .and_then(|view| (view.x_node_id == node_id).then_some(view.y_node_id)),
         );
         return;
     }
@@ -88,6 +99,72 @@ pub fn open_histogram_panel(
         return;
     };
     if !results.0.node_extents.contains_key(&node_id) {
+        return;
+    }
+    if let Some(classes) = graph
+        .as_ref()
+        .and_then(|graph| super::categorical::category_count(graph, node_id))
+    {
+        let revision = (
+            selections.as_ref().map_or(0, |s| s.last_changed().get()),
+            plate_selections
+                .as_ref()
+                .map_or(0, |s| s.last_changed().get()),
+        );
+        match categorical.histogram(
+            node_id,
+            classes,
+            &results.0,
+            &plate_ids,
+            selections.as_deref(),
+            plate_selections.as_deref(),
+            revision,
+        ) {
+            Ok((histogram, highlight, paths)) => {
+                let count = histogram.bins.iter().map(|b| b.count).sum::<f64>();
+                let displayed = highlight
+                    .as_ref()
+                    .map_or(count, |h| h.bins.iter().map(|b| b.count).sum());
+                let label = graph_node_label(node_id, &graph_nodes, &node_labels);
+                let selected_values = highlight.as_ref().map(|h| {
+                    h.bins
+                        .iter()
+                        .map(|b| WeightedSample {
+                            value: (b.lower + b.upper) / 2.,
+                            weight: b.count,
+                        })
+                        .collect::<Vec<_>>()
+                });
+                super::selection_stats::publish(&mut commands, &label, selected_values.as_deref());
+                let heading = format!(
+                    "Posterior samples - {label}\n{} instances x {} draws",
+                    paths.len(),
+                    results.0.n_samples
+                );
+                let panel = spawn_histogram_panel(&mut commands, event.subject, classes, displayed);
+                let stats = discrete_stats_from_count(&mut commands, &label, &histogram, count);
+                let chart = spawn_chart(
+                    &mut commands,
+                    &histogram,
+                    highlight.as_ref(),
+                    &[],
+                    &paths,
+                    &plate_ids,
+                    event.subject,
+                    selections.as_deref(),
+                    &heading,
+                    Some(categorical.counts(node_id)),
+                    None,
+                );
+                commands.entity(panel).add_children(&[stats, chart]);
+            }
+            Err(error) => {
+                commands.trigger(ErrorToast {
+                    text: error,
+                    color: ERR_COLOR,
+                });
+            }
+        }
         return;
     }
     let instances = match results.0.samples_for_node(node_id) {
@@ -118,7 +195,17 @@ pub fn open_histogram_panel(
         plate_selections.as_deref(),
         &plate_ids,
     );
-    let highlighted_samples = (!highlighted_samples.is_empty()).then_some(highlighted_samples);
+    let has_selection = selections.as_ref().is_some_and(|s| !s.entries.is_empty())
+        || plate_selections
+            .as_ref()
+            .is_some_and(|p| !p.ranges_by_plate.is_empty());
+    let highlighted_samples = has_selection.then_some(highlighted_samples);
+    let selection_label = graph_node_label(node_id, &graph_nodes, &node_labels);
+    super::selection_stats::publish(
+        &mut commands,
+        &selection_label,
+        highlighted_samples.as_deref(),
+    );
     let displayed_sample_count = highlighted_samples
         .as_deref()
         .map_or(full_samples.samples.len() as f64, effective_count);
@@ -149,9 +236,22 @@ pub fn open_histogram_panel(
         None => None,
     };
     let heading = match inference_status.as_deref() {
-        Some(status) if status.state == InferenceResultState::Running => format!(
-            "Live posterior samples - {node_label} - {} / {} draws",
-            results.0.n_samples, status.requested_samples,
+        Some(status) if status.state == InferenceResultState::Running => {
+            if status.requested_samples == usize::MAX {
+                format!(
+                    "Live posterior samples - {node_label} - {} draws",
+                    results.0.n_samples
+                )
+            } else {
+                format!(
+                    "Live posterior samples - {node_label} - {} / {} draws",
+                    results.0.n_samples, status.requested_samples
+                )
+            }
+        }
+        Some(status) if status.state == InferenceResultState::Paused => format!(
+            "Paused posterior - {node_label} - {} draws",
+            results.0.n_samples
         ),
         Some(status) if status.state == InferenceResultState::Cancelled => format!(
             "Partial posterior - {node_label} - cancelled at {} / {} draws",
@@ -217,6 +317,8 @@ pub fn open_histogram_panel(
         event.subject,
         selections.as_deref(),
         &heading,
+        None,
+        None,
     );
     commands.entity(panel).add_children(&[stats, chart]);
 }
@@ -316,6 +418,8 @@ fn open_plate_index_panel(
         HistogramSubject::PlateIndex(plate_id),
         None,
         &format!("Plate {plate_id} index (uniform discrete selector)"),
+        None,
+        None,
     );
     commands.entity(panel).add_children(&[summary, chart]);
 }
@@ -325,9 +429,15 @@ fn open_observed_data_panel(
     graph: Option<&GraphIRResource>,
     live_source: Option<(u32, &str, &[f64])>,
     plate_selections: Option<&PlateIndexSelections>,
+    selections: Option<&SampleSelections>,
+    results: Option<&crate::bayesian_core::InferenceResult>,
+    selection_revision: u32,
+    observed_links: &mut ObservedLinkCache,
     node_id: u32,
     node_label: &str,
     requested_bins: usize,
+    categorical: &mut super::categorical::CategoricalCache,
+    preferred: Option<u32>,
 ) {
     // Read live plate data first, so viewing a column never requires compiling
     // the model or running inference (and reflects edits to its mapping).
@@ -365,10 +475,32 @@ fn open_observed_data_panel(
             return;
         }
     };
+    let class_stack = graph.zip(results).and_then(|(graph, results)| {
+        super::class_stack::observed_stack(
+            graph,
+            results,
+            categorical,
+            node_id,
+            owner_id,
+            values,
+            &histogram,
+            preferred,
+        )
+    });
     let bin_count = histogram.bins.len();
     let weighted = unweighted_samples(&raw);
-    let highlighted = linked_observed_samples(&raw, owner_id, plate_selections);
-    let highlighted = (!highlighted.is_empty()).then_some(highlighted);
+    let highlighted = observed_links.samples(
+        &raw,
+        owner_id,
+        selections,
+        plate_selections,
+        results,
+        selection_revision,
+    );
+    let has_selection = selections.is_some_and(|s| !s.entries.is_empty())
+        || plate_selections.is_some_and(|s| !s.ranges_by_plate.is_empty());
+    let highlighted = has_selection.then_some(highlighted);
+    super::selection_stats::publish(commands, node_label, highlighted.as_deref());
     let highlighted_histogram = highlighted.as_deref().map(|samples| {
         build_weighted_histogram(samples, bin_count, histogram.domain)
             .expect("selected observed rows share the full observed-data domain")
@@ -406,7 +538,9 @@ fn open_observed_data_panel(
         commands,
         HistogramSubject::ObservedData(node_id),
         bin_count,
-        raw.len() as f64,
+        highlighted
+            .as_deref()
+            .map_or(raw.len() as f64, effective_count),
     );
     let stats = if histogram.kind != HistogramKind::Continuous {
         discrete_stats(commands, node_label, &histogram, &weighted)
@@ -420,8 +554,8 @@ fn open_observed_data_panel(
             },
             Some(match highlighted.as_deref() {
                 Some(selected) => format!(
-                    "{} of {} source rows highlighted",
-                    selected.len(),
+                    "Linked membership: {} of {} source rows\nMatched source rows in the current selection.",
+                    format_count(effective_count(selected)),
                     raw.len()
                 ),
                 None => format!("{} source rows", raw.len()),
@@ -441,6 +575,8 @@ fn open_observed_data_panel(
         &format!(
             "Column distribution - {node_label} | plate {owner_id} column {column}{broadcast_text}"
         ),
+        None,
+        class_stack.as_ref(),
     );
     commands.entity(panel).add_children(&[stats, chart]);
 }

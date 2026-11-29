@@ -154,7 +154,20 @@ pub fn load_global_sidebar(mut commands: Commands, global: Query<(Entity, &Globa
         .entity(global_sidebar_entity)
         .add_child(compile_button);
     commands.entity(global_sidebar_entity).with_child(divider());
-    commands.entity(global_sidebar_entity).with_child((
+    let inference_setup = commands
+        .spawn((
+            InferenceSetup,
+            Node {
+                width: percent(100.),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+        ))
+        .id();
+    commands
+        .entity(global_sidebar_entity)
+        .add_child(inference_setup);
+    commands.entity(inference_setup).with_child((
         Text::new("Inference:"),
         text_font(),
         Node {
@@ -172,29 +185,19 @@ pub fn load_global_sidebar(mut commands: Commands, global: Query<(Entity, &Globa
         text_font(),
         TextColor(DISABLED_TEXT_COLOR),
     ));
-    add_inference_field(
-        &mut commands,
-        global_sidebar_entity,
-        "random seed",
-        seed_box,
-    );
+    add_inference_field(&mut commands, inference_setup, "random seed", seed_box);
     let rounds_box = inference_textbox(&mut commands, "number_of_rounds", "5000", 2);
     commands.entity(rounds_box).insert(NumberOfWarmupTextbox);
     add_inference_field(
         &mut commands,
-        global_sidebar_entity,
+        inference_setup,
         "# warmup rounds",
         rounds_box,
     );
 
     let samples_box = inference_textbox(&mut commands, "number_of_samples", "15000", 1);
     commands.entity(samples_box).insert(NumberOfSamplesTextbox);
-    add_inference_field(
-        &mut commands,
-        global_sidebar_entity,
-        "# of samples",
-        samples_box,
-    );
+    add_inference_field(&mut commands, inference_setup, "# of samples", samples_box);
 
     let inference_button = commands
         .spawn((
@@ -225,9 +228,7 @@ pub fn load_global_sidebar(mut commands: Commands, global: Query<(Entity, &Globa
         ))
         .observe(crate::bevy_to_fugue::inference::run_inference)
         .id();
-    commands
-        .entity(global_sidebar_entity)
-        .add_child(inference_button);
+    commands.entity(inference_setup).add_child(inference_button);
 
     let progress_fill = commands
         .spawn((
@@ -284,7 +285,72 @@ pub fn load_global_sidebar(mut commands: Commands, global: Query<(Entity, &Globa
         ))
         .add_children(&[progress_fill, progress_label])
         .id();
-    commands.entity(global_sidebar_entity).add_child(progress);
+    commands.entity(inference_setup).add_child(progress);
+
+    let session = commands
+        .spawn((
+            InferenceSessionPanel,
+            Node {
+                display: Display::None,
+                width: percent(100.),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(10),
+                ..default()
+            },
+        ))
+        .id();
+    commands.entity(global_sidebar_entity).add_child(session);
+    commands.entity(session).with_child((
+        InferenceSessionText::Count,
+        Text::new("0 samples completed"),
+        text_font(),
+        TextColor(NODE_NAME_COLOR),
+        Pickable::IGNORE,
+    ));
+    let toggle = commands
+        .spawn((
+            SessionSamplingToggle,
+            Name::new("continue_sampling_button"),
+            Button,
+            session_button_node(),
+            BackgroundColor(BUTTON_COLOR),
+            children![(
+                InferenceSessionText::Toggle,
+                Text::new("Continue sampling"),
+                text_font(),
+                TextColor(Color::WHITE),
+                Pickable::IGNORE
+            )],
+        ))
+        .observe(crate::bevy_to_fugue::inference::run_inference)
+        .id();
+    commands.entity(session).add_child(toggle);
+    commands.entity(session).with_child((
+        InferenceSessionText::Acceptance,
+        Text::new("MCMC acceptance: NaN"),
+        text_font(),
+        TextColor(NODE_NAME_COLOR),
+        Pickable::IGNORE,
+    ));
+    let delete = commands
+        .spawn((
+            Name::new("restart_inference_button"),
+            Button,
+            session_button_node(),
+            BackgroundColor(ERR_COLOR),
+            children![(
+                Text::new("Restart inference"),
+                text_font(),
+                TextColor(Color::WHITE),
+                Pickable::IGNORE
+            )],
+        ))
+        .observe(|mut event: On<Pointer<Click>>, mut commands: Commands| {
+            event.propagate(false);
+            commands.trigger(RestartInference);
+        })
+        .id();
+    commands.entity(session).add_child(delete);
 
     let selection_controls = commands
         .spawn((
@@ -332,6 +398,13 @@ pub fn load_global_sidebar(mut commands: Commands, global: Query<(Entity, &Globa
     commands
         .entity(selection_controls)
         .add_children(&[selection_status, deselect_button]);
+    commands.entity(selection_controls).with_child((
+        crate::data_vis::selection_stats::SelectionSummaryText,
+        Pickable::IGNORE,
+        Text::new(""),
+        text_font(),
+        TextColor(NODE_NAME_COLOR),
+    ));
     commands
         .entity(global_sidebar_entity)
         .add_child(selection_controls);
@@ -485,5 +558,17 @@ pub fn update_random_seed_placeholder(
         } else {
             Visibility::Hidden
         };
+    }
+}
+
+fn session_button_node() -> Node {
+    Node {
+        width: px(SIDEBAR_WIDTH * 0.75),
+        min_height: px(32),
+        padding: UiRect::axes(px(8), px(6)),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        border_radius: BorderRadius::MAX,
+        ..default()
     }
 }

@@ -8,7 +8,7 @@ pub enum CollectInputEdit {
     Move { from: usize, to: usize },
 }
 
-#[derive(Event)]
+#[derive(Event, Clone)]
 pub struct EditCollectInputs {
     pub node: Entity,
     pub edit: CollectInputEdit,
@@ -393,7 +393,10 @@ pub fn edit_collect_inputs(
         CollectInputEdit::Move { from, to } => from < count && to < count && from != to,
     };
     if !valid
-        || global::graph_change_requires_confirmation(&mut commands, inference.as_deref(), None)
+        || global::graph_change_requires_confirmation(&mut commands, inference.as_deref(), None, {
+            let edit = event.event().clone();
+            move |world| world.trigger(edit)
+        })
     {
         return;
     }

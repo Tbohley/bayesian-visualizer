@@ -113,7 +113,7 @@ impl NodeDisplay for VectorNode {
             let text = format!(
                 "[{}{}]",
                 items.join(", "),
-                if self.elements.len() > 3 { ", …" } else { "" }
+                if self.elements.len() > 3 { ", ..." } else { "" }
             );
             if text.chars().count() > 30 {
                 format!("vector[{}]", self.elements.len())

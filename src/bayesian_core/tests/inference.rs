@@ -517,3 +517,35 @@ fn posterior_predictive_replays_latents_and_resamples_observations() {
         ModelResult::Plate(vec![ModelResult::Scalar(12.0)])
     );
 }
+
+#[test]
+fn extending_a_paused_chain_preserves_exact_draw_sequence_and_acceptance_counts() {
+    let compiled = simple_random_graph();
+    let expected = compiled.run_inference(73, 100, 20).unwrap();
+    let mut runner = compiled.inference_runner(73, 10, 20).unwrap();
+    let mut retained = 0;
+    while retained < 10 {
+        if let InferenceStep::Sample { .. } = runner.step(false).unwrap() {
+            retained += 1;
+        }
+    }
+    let (accepted, proposed) = runner.acceptance_counts();
+    assert!(accepted <= proposed && proposed > 0);
+    runner.extend_to(usize::MAX);
+    while retained < 100 {
+        match runner.step(false).unwrap() {
+            InferenceStep::Sample { draw_index, .. } => {
+                assert_eq!(draw_index, retained);
+                retained += 1;
+            }
+            _ => {
+                panic!("continuing a chain must not repeat warmup or finish at its original target")
+            }
+        }
+    }
+    let InferenceStep::Complete(actual) = runner.step(true).unwrap() else {
+        panic!()
+    };
+    assert_eq!(actual.result.samples_by_node, expected.samples_by_node);
+    assert_eq!(actual.result.n_warmup, 20);
+}

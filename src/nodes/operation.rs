@@ -16,6 +16,7 @@ pub enum Operation {
     Softmax,
     Collect,
     Index,
+    Multiplex,
 }
 
 impl Operation {
@@ -35,6 +36,7 @@ impl Operation {
         Self::Softmax,
         Self::Collect,
         Self::Index,
+        Self::Multiplex,
     ];
 
     pub fn name(self) -> &'static str {
@@ -54,6 +56,7 @@ impl Operation {
             Self::Softmax => "Softmax",
             Self::Collect => "Collect vector",
             Self::Index => "Get element",
+            Self::Multiplex => "Multiplex",
         }
     }
 
@@ -74,6 +77,7 @@ impl Operation {
             Self::Softmax => "softm",
             Self::Collect => "vec",
             Self::Index => "at",
+            Self::Multiplex => "mux",
         }
     }
 

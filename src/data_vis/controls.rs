@@ -179,7 +179,10 @@ pub fn deselect_histogram_selection(
 
 pub(super) fn clear_linked_selection_resources(commands: &mut Commands) {
     commands.remove_resource::<SampleSelections>();
+    commands.remove_resource::<super::selection_stats::SelectionSummary>();
     commands.remove_resource::<PlateIndexSelections>();
+    commands.remove_resource::<super::categorical::CategorySelectionJobs>();
+    commands.remove_resource::<super::joint_data::JointSelectionJobs>();
 }
 
 fn refresh_selection_views(
@@ -202,8 +205,24 @@ pub fn update_histogram_selection_controls(
     selections: Option<Res<SampleSelections>>,
     plate_selections: Option<Res<PlateIndexSelections>>,
     view: Option<Single<&HistogramView>>,
+    category_jobs: Option<Res<super::categorical::CategorySelectionJobs>>,
+    joint_jobs: Option<Res<super::joint_data::JointSelectionJobs>>,
     mut controls: Query<&mut Node, With<HistogramSelectionControls>>,
-    mut statuses: Query<&mut Text, With<HistogramSelectionStatus>>,
+    mut statuses: Query<
+        &mut Text,
+        (
+            With<HistogramSelectionStatus>,
+            Without<super::selection_stats::SelectionSummaryText>,
+        ),
+    >,
+    summary: Option<Res<super::selection_stats::SelectionSummary>>,
+    mut summaries: Query<
+        &mut Text,
+        (
+            With<super::selection_stats::SelectionSummaryText>,
+            Without<HistogramSelectionStatus>,
+        ),
+    >,
 ) {
     let Ok(mut controls) = controls.single_mut() else {
         return;
@@ -214,26 +233,55 @@ pub fn update_histogram_selection_controls(
     let plate_selection_count = plate_selections
         .as_ref()
         .map_or(0, |selections| selections.ranges_by_plate.len());
-    if selection_count == 0 && plate_selection_count == 0 {
+    let pending = category_jobs.is_some_and(|jobs| jobs.is_pending())
+        || joint_jobs.is_some_and(|jobs| jobs.is_pending());
+    if selection_count == 0 && plate_selection_count == 0 && !pending {
         controls.display = Display::None;
         return;
     }
     controls.display = Display::Flex;
 
-    let (count, suffix) = match view {
-        Some(view) => (view.displayed_sample_count, "displayed"),
-        None => (
-            selections.as_ref().map_or(0, |s| s.point_count()) as f64,
-            "selected",
-        ),
-    };
+    for mut text in &mut summaries {
+        text.0 = summary
+            .as_ref()
+            .map(|summary| {
+                summary
+                    .0
+                    .iter()
+                    .map(|(label, stats)| {
+                        if stats.count == 0. {
+                            format!("{label}\nNo selected samples")
+                        } else {
+                            format!(
+                                "{label}\nMean: {:.4}\nSD: {:.4}\nMin: {:.4}\nMax: {:.4}",
+                                stats.mean,
+                                stats.sd(),
+                                stats.min,
+                                stats.max
+                            )
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .unwrap_or_default();
+    }
+    let count = summary
+        .as_ref()
+        .and_then(|s| s.0.first())
+        .map(|(_, stats)| stats.count)
+        .unwrap_or_else(|| {
+            view.map_or_else(
+                || selections.as_ref().map_or(0, |s| s.point_count()) as f64,
+                |view| view.displayed_sample_count,
+            )
+        });
     if let Ok(mut status) = statuses.single_mut() {
-        status.0 = format!(
-            "{} samples {suffix}; {selection_count} value/joint selection{}; {plate_selection_count} plate-index selection{}",
-            format_count(count),
-            if selection_count == 1 { "" } else { "s" },
-            if plate_selection_count == 1 { "" } else { "s" },
-        );
+        status.0 = if pending {
+            "Updating selection...".to_string()
+        } else {
+            format!("{} samples selected", format_count(count))
+        };
     }
 }
 

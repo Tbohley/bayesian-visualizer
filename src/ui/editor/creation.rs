@@ -306,17 +306,21 @@ pub(super) fn finish_node_drag(
     {
         return;
     }
-    if crate::sidebar::global::graph_change_requires_confirmation(
-        &mut commands,
-        inference.as_deref(),
-        Some(pointer),
-    ) {
-        return;
-    }
     let (camera, t) = *camera;
     let Ok(position) = camera.viewport_to_world_2d(t, pointer) else {
         return;
     };
+    if crate::sidebar::global::graph_change_requires_confirmation(
+        &mut commands,
+        inference.as_deref(),
+        Some(pointer),
+        move |world| {
+            let _ = world
+                .run_system_cached_with(crate::nodes::create_node, (kind, position.extend(1.)));
+        },
+    ) {
+        return;
+    }
     let id = next_node_id(&ids);
     match kind {
         NodeType::Random => new_random(&mut commands, position.extend(1.), id, meshes, materials),
