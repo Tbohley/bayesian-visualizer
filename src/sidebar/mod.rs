@@ -11,6 +11,7 @@ pub mod plate_menu;
 pub mod random_menu;
 pub mod scalar_menu;
 pub(crate) mod scroll;
+pub(crate) mod task_access;
 pub mod vector_menu;
 use crate::constants::*;
 use crate::graph::*;

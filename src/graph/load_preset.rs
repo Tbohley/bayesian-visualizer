@@ -10,6 +10,7 @@ use crate::data_vis::{
     CloseHistogramPanel, InferenceHistogramPanel, PlateIndexSelections, SampleSelections,
 };
 use crate::nodes::*;
+use crate::sidebar::task_access::TaskAccess;
 use crate::sidebar::{
     CloseContextMenus, ContextMenu, Datasets, LocalSidebar, ReloadSidebar,
     SetInferenceControlsEnabled,
@@ -123,6 +124,9 @@ pub struct OpenPresetMenu {
 #[derive(Clone)]
 enum PresetTarget {
     Preset(String),
+    CoinTutorial,
+    LogisticConstruction,
+    MixtureDebugging,
     Clear,
 }
 
@@ -147,7 +151,141 @@ pub struct RequestPresetConfirmation {
 #[derive(Event)]
 pub struct LoadPreset(PresetTarget);
 
-pub fn on_open_preset_menu(event: On<OpenPresetMenu>, mut commands: Commands) {
+impl LoadPreset {
+    pub(crate) fn mixture_debugging() -> Self {
+        Self(PresetTarget::MixtureDebugging)
+    }
+    pub(crate) fn coin_tutorial() -> Self {
+        Self(PresetTarget::CoinTutorial)
+    }
+    pub(crate) fn logistic_construction() -> Self {
+        Self(PresetTarget::LogisticConstruction)
+    }
+}
+
+impl RequestPresetConfirmation {
+    pub(crate) fn mixture_debugging() -> Self {
+        Self {
+            target: PresetTarget::MixtureDebugging,
+            pos: Vec2::new(SIDEBAR_WIDTH + 16., 100.),
+        }
+    }
+    pub(crate) fn logistic_construction() -> Self {
+        Self {
+            target: PresetTarget::LogisticConstruction,
+            pos: Vec2::new(SIDEBAR_WIDTH + 16., 100.),
+        }
+    }
+    pub(crate) fn coin_tutorial() -> Self {
+        Self {
+            target: PresetTarget::CoinTutorial,
+            pos: Vec2::new(SIDEBAR_WIDTH + 16., 100.),
+        }
+    }
+}
+
+fn logistic_construction_preset() -> GraphPreset {
+    GraphPreset {
+        id: "logistic_construction",
+        title: "Regression construction",
+        description: "Component inspection data and observed predictor; construct the regression model.",
+        study_condition: Some("construction"),
+        nodes: vec![PresetNode::Scalar {
+            id: 1,
+            position: [-80., 40.],
+            value: 0.,
+            name: Some("x"),
+        }],
+        plates: vec![PresetPlate {
+            id: 100,
+            bounds: PresetBounds {
+                min: [-200., -180.],
+                max: [500., 180.],
+            },
+            dataset_id: "component_failures.csv",
+            mapping: vec![PresetMapping {
+                node: 1,
+                column: "x",
+            }],
+        }],
+    }
+}
+
+fn coin_tutorial_preset() -> GraphPreset {
+    GraphPreset {
+        id: "coin_tutorial",
+        title: "Coin-flip tutorial",
+        description: "Beta(2,2) prior with observed coin flips modeled as Binomial(1,p).",
+        study_condition: Some("tutorial"),
+        nodes: vec![
+            PresetNode::Scalar {
+                id: 1,
+                position: [-230., 160.],
+                value: 2.,
+                name: None,
+            },
+            PresetNode::Integer {
+                id: 2,
+                position: [20., 160.],
+                value: 1,
+                name: None,
+            },
+            PresetNode::Random {
+                id: 3,
+                position: [-130., 40.],
+                name: Some("p"),
+                distribution: "Beta",
+                parameters: vec![
+                    PresetParameter {
+                        name: "alpha",
+                        source: Some(1),
+                    },
+                    PresetParameter {
+                        name: "beta",
+                        source: Some(1),
+                    },
+                ],
+            },
+            PresetNode::Random {
+                id: 5,
+                position: [60., -130.],
+                name: Some("n"),
+                distribution: "Binomial",
+                parameters: vec![
+                    PresetParameter {
+                        name: "trials",
+                        source: Some(2),
+                    },
+                    PresetParameter {
+                        name: "probability",
+                        source: Some(3),
+                    },
+                ],
+            },
+        ],
+        plates: vec![PresetPlate {
+            id: 50,
+            bounds: PresetBounds {
+                min: [-30., -200.],
+                max: [160., -70.],
+            },
+            dataset_id: "coin_flips.csv",
+            mapping: vec![PresetMapping {
+                node: 5,
+                column: "flip",
+            }],
+        }],
+    }
+}
+
+pub fn on_open_preset_menu(
+    event: On<OpenPresetMenu>,
+    mut commands: Commands,
+    access: Option<Res<TaskAccess>>,
+) {
+    if access.as_deref() != Some(&TaskAccess::Full) {
+        return;
+    }
     commands.trigger(CloseContextMenus);
     let menu = commands
         .spawn((
@@ -202,6 +340,18 @@ pub fn on_request_preset_confirmation(
             (format!("Replace graph with {title}?"), "Load")
         }
         PresetTarget::Clear => ("Clear the current graph?".to_string(), "Clear"),
+        PresetTarget::CoinTutorial => (
+            "Replace graph with the coin-flip tutorial?".to_string(),
+            "Open task",
+        ),
+        PresetTarget::LogisticConstruction => (
+            "Replace graph with the regression construction task?".to_string(),
+            "Open task",
+        ),
+        PresetTarget::MixtureDebugging => (
+            "Replace graph with the mixture debugging task?".to_string(),
+            "Open task",
+        ),
     };
     let menu = commands
         .spawn((
@@ -278,7 +428,17 @@ pub fn on_load_preset(
     histogram_panels: Query<Entity, With<InferenceHistogramPanel>>,
     error_toasts: Query<Entity, With<ErrorToastBox>>,
     inference_job: Option<Res<InferenceJob>>,
+    access: Option<Res<TaskAccess>>,
 ) {
+    let task_access = match event.0 {
+        PresetTarget::CoinTutorial => Some(TaskAccess::CoinTutorial),
+        PresetTarget::LogisticConstruction => Some(TaskAccess::LogisticConstruction),
+        PresetTarget::MixtureDebugging => Some(TaskAccess::MixtureDebugging),
+        _ => None,
+    };
+    if task_access.is_none() && access.as_deref() != Some(&TaskAccess::Full) {
+        return;
+    }
     if let Some(job) = inference_job {
         job.control.discard_result.store(true, Ordering::Relaxed);
         job.control.cancel_requested.store(true, Ordering::Relaxed);
@@ -301,6 +461,23 @@ pub fn on_load_preset(
             }
             Some(preset)
         }
+        PresetTarget::CoinTutorial
+        | PresetTarget::LogisticConstruction
+        | PresetTarget::MixtureDebugging => {
+            let preset = match event.0 {
+                PresetTarget::CoinTutorial => coin_tutorial_preset(),
+                PresetTarget::LogisticConstruction => logistic_construction_preset(),
+                _ => super::mixture_debugging_preset(),
+            };
+            if let Err(error) = validate_preset(&preset, &datasets) {
+                commands.trigger(ErrorToast {
+                    text: format!("Could not open {}: {error}", preset.title),
+                    color: ERR_COLOR,
+                });
+                return;
+            }
+            Some(preset)
+        }
         PresetTarget::Clear => None,
     };
 
@@ -315,7 +492,15 @@ pub fn on_load_preset(
         &error_toasts,
     );
 
+    if let Some(task_access) = task_access {
+        commands.insert_resource(task_access);
+        // Previous task datasets must not be recoverable through undo/redo.
+        commands.insert_resource(crate::ui::history::History::default());
+        commands.insert_resource(crate::ui::history::HistoryRequest::default());
+    }
+
     if let Some(preset) = preset {
+        let bounds = preset_view_bounds(&preset);
         spawn_preset(
             &preset,
             &mut commands,
@@ -323,6 +508,9 @@ pub fn on_load_preset(
             &mut materials,
             &datasets,
         );
+        commands.queue(move |world: &mut World| {
+            let _ = world.run_system_cached_with(frame_loaded_preset, bounds);
+        });
         println!(
             "Loaded preset '{}' ({}) — {} [study condition: {}]",
             preset.title,
@@ -334,6 +522,53 @@ pub fn on_load_preset(
         println!("Cleared graph");
     }
     commands.trigger(ReloadSidebar);
+}
+
+fn preset_view_bounds(preset: &GraphPreset) -> (Vec2, Vec2) {
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for node in &preset.nodes {
+        let mut extent = Vec2::splat(50.);
+        if let PresetNode::Random { name, id, .. } = node {
+            let label = name.map(str::to_string).unwrap_or_else(|| id.to_string());
+            extent.x = extent
+                .x
+                .max(RANDOM_NODE_RAD + random_node_straight_length(&label) / 2. + 10.);
+        }
+        let position = Vec2::from_array(node.position());
+        min = min.min(position - extent);
+        max = max.max(position + extent);
+    }
+    for plate in &preset.plates {
+        let bounds = preset_bounds(plate);
+        min = min.min(bounds.min);
+        max = max.max(bounds.max);
+    }
+    (min, max)
+}
+
+fn frame_loaded_preset(
+    In((min, max)): In<(Vec2, Vec2)>,
+    windows: Query<&Window>,
+    mut cameras: Query<(&mut Projection, &mut Transform), With<Camera2d>>,
+) {
+    let (Ok(window), Ok((mut projection, mut transform))) =
+        (windows.single(), cameras.single_mut())
+    else {
+        return;
+    };
+    if min.is_finite()
+        && max.is_finite()
+        && let Projection::Orthographic(projection) = &mut *projection
+    {
+        crate::ui::editor::fit_model(
+            projection,
+            &mut transform,
+            min,
+            max,
+            Vec2::new(window.width(), window.height()),
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

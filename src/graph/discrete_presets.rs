@@ -1,7 +1,7 @@
 //! Reproducible examples of coin-bias inference and sensor fault classification.
 use super::*;
 use crate::nodes::Operation;
-fn scalar(id: u32, x: f32, y: f32, value: f64) -> PresetNode {
+pub(super) fn scalar(id: u32, x: f32, y: f32, value: f64) -> PresetNode {
     PresetNode::Scalar {
         id,
         position: [x, y],
@@ -17,7 +17,13 @@ fn integer(id: u32, x: f32, y: f32, value: i64) -> PresetNode {
         name: None,
     }
 }
-fn compute(id: u32, x: f32, y: f32, operation: Operation, sources: &[u32]) -> PresetNode {
+pub(super) fn compute(
+    id: u32,
+    x: f32,
+    y: f32,
+    operation: Operation,
+    sources: &[u32],
+) -> PresetNode {
     PresetNode::Compute {
         id,
         position: [x, y],
@@ -39,7 +45,7 @@ fn compute(id: u32, x: f32, y: f32, operation: Operation, sources: &[u32]) -> Pr
             .collect(),
     }
 }
-fn random(
+pub(super) fn random(
     id: u32,
     x: f32,
     y: f32,
@@ -131,6 +137,16 @@ pub(crate) fn discrete_presets() -> Vec<GraphPreset> {
 }
 pub(crate) fn discrete_datasets() -> Vec<Dataset> {
     vec![
+        Dataset::from_csv(
+            "parcel_weights.csv",
+            include_bytes!("../../assets/data/parcel_weights.csv"),
+        )
+        .expect("mixture debugging parcel weights should be valid"),
+        Dataset::from_csv(
+            "component_failures.csv",
+            include_bytes!("../../assets/data/component_failures.csv"),
+        )
+        .expect("component inspection data should be valid"),
         Dataset::from_csv(
             "coin_flips.csv",
             include_bytes!("../../assets/data/coin_flips.csv"),

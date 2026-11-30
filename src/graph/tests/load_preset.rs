@@ -248,3 +248,166 @@ fn fugue_gaussian_mixture_observes_generated_values_and_keeps_classes_latent() {
             .all(|trace| trace.total_log_weight().is_finite())
     );
 }
+
+#[test]
+fn logistic_construction_reference_model_fits_the_task_data() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .add_observer(crate::bevy_to_fugue::compilation::compile);
+    let scalar = |id, position, value| PresetNode::Scalar {
+        id,
+        position,
+        value,
+        name: None,
+    };
+    let random =
+        |id, position, name, distribution: &'static str, sources: Vec<u32>| PresetNode::Random {
+            id,
+            position,
+            name: Some(name),
+            distribution,
+            parameters: sources
+                .iter()
+                .enumerate()
+                .map(|(i, &source)| PresetParameter {
+                    name: crate::nodes::distribution_params()[distribution][i].0,
+                    source: Some(source),
+                })
+                .collect(),
+        };
+    let compute = |id, position, operation, sources: Vec<u32>| PresetNode::Compute {
+        id,
+        position,
+        operation,
+        parameters: sources
+            .iter()
+            .enumerate()
+            .map(|(i, &source)| PresetParameter {
+                name: crate::nodes::compute_params(&operation)[i].0,
+                source: Some(source),
+            })
+            .collect(),
+    };
+    let mut preset = logistic_construction_preset();
+    preset.nodes.extend([
+        scalar(2, [-400., 350.], 0.),
+        scalar(3, [-200., 350.], 1.5),
+        random(4, [-350., 220.], "intercept", "Normal", vec![2, 3]),
+        random(5, [-100., 220.], "slope", "Normal", vec![2, 3]),
+        PresetNode::Integer {
+            id: 6,
+            position: [500., 300.],
+            value: 1,
+            name: None,
+        },
+        compute(7, [60., -60.], Operation::Multiply, vec![5, 1]),
+        compute(8, [200., -60.], Operation::Add, vec![4, 7]),
+        compute(9, [320., -60.], Operation::InverseLogit, vec![8]),
+        random(10, [400., 40.], "failed", "Binomial", vec![6, 9]),
+        compute(11, [650., 120.], Operation::Multiply, vec![5, 6]),
+        compute(12, [650., 0.], Operation::Add, vec![4, 11]),
+        compute(13, [650., -120.], Operation::InverseLogit, vec![12]),
+        random(14, [650., -240.], "prediction", "Binomial", vec![6, 13]),
+    ]);
+    preset.plates[0].mapping.push(PresetMapping {
+        node: 10,
+        column: "failed",
+    });
+    let datasets = Datasets {
+        datasets: crate::graph::discrete_datasets(),
+    };
+    validate_preset(&preset, &datasets).unwrap();
+    let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
+    let mut materials = app
+        .world_mut()
+        .remove_resource::<Assets<ColorMaterial>>()
+        .unwrap();
+    spawn_preset(
+        &preset,
+        &mut app.world_mut().commands(),
+        &mut meshes,
+        &mut materials,
+        &datasets,
+    );
+    app.world_mut().insert_resource(meshes);
+    app.world_mut().insert_resource(materials);
+    app.world_mut().flush();
+    app.world_mut().trigger(TriggerCompilation);
+    app.world_mut().flush();
+    let compiled = &app.world().resource::<GraphIRResource>().0;
+    let result = compiled.run_inference(42, 5000, 1000).unwrap();
+    assert_eq!(result.n_samples, 5000);
+    let slope = result.samples_for_node(5).unwrap();
+    let slope_mean = slope[0].samples.iter().map(|s| s.value).sum::<f64>() / 5000.;
+    assert!(
+        slope_mean > 0.,
+        "expected the task's increasing failure trend"
+    );
+    let predicted = result.samples_for_node(14).unwrap();
+    assert!(
+        predicted[0]
+            .samples
+            .iter()
+            .all(|s| s.value == 0. || s.value == 1.)
+    );
+    assert_eq!(Operation::InverseLogit.name(), "Sigmoid");
+}
+
+#[test]
+fn debugging_mixtures_compile_and_run_with_three_or_four_components() {
+    for components in [3, 4] {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .add_observer(crate::bevy_to_fugue::compilation::compile);
+        let preset = crate::graph::study_mixtures::mixture_debugging_model(components);
+        let datasets = Datasets {
+            datasets: crate::graph::discrete_datasets(),
+        };
+        validate_preset(&preset, &datasets).unwrap();
+        let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
+        let mut materials = app
+            .world_mut()
+            .remove_resource::<Assets<ColorMaterial>>()
+            .unwrap();
+        spawn_preset(
+            &preset,
+            &mut app.world_mut().commands(),
+            &mut meshes,
+            &mut materials,
+            &datasets,
+        );
+        app.world_mut().insert_resource(meshes);
+        app.world_mut().insert_resource(materials);
+        app.world_mut().flush();
+        app.world_mut().trigger(TriggerCompilation);
+        app.world_mut().flush();
+        let compiled = &app.world().resource::<GraphIRResource>().0;
+        assert_eq!(compiled.graph().plates[&100].n, 320);
+        assert_eq!(compiled.node_plate_path(50), Some(&[100][..]));
+        assert_eq!(compiled.node_plate_path(60), Some(&[][..]));
+        let result = compiled.run_inference(42, 3000, 1000).unwrap();
+        assert_eq!(result.n_samples, 3000);
+        let future = result.samples_for_node(62).unwrap();
+        assert_eq!(future.len(), 1);
+        assert!(
+            future[0]
+                .samples
+                .iter()
+                .all(|sample| sample.value.is_finite())
+        );
+        for id in [50, 60] {
+            for instance in result.samples_for_node(id).unwrap() {
+                assert!(
+                    instance
+                        .samples
+                        .iter()
+                        .all(|sample| sample.value >= 0. && sample.value < components as f64)
+                );
+            }
+        }
+    }
+}

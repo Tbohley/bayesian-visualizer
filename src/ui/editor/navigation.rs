@@ -144,7 +144,7 @@ pub(super) fn follow_canvas(
 }
 
 /// Reserve both sidebars and the histogram before they open, so fitting remains stable.
-pub(super) fn fit_model(
+pub(crate) fn fit_model(
     projection: &mut OrthographicProjection,
     transform: &mut Transform,
     min: Vec2,

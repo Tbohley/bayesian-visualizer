@@ -49,7 +49,7 @@ impl Operation {
             Self::Exponential => "Exp",
             Self::Logarithm => "Log",
             Self::Logit => "Logit",
-            Self::InverseLogit => "Inverse logit",
+            Self::InverseLogit => "Sigmoid",
             Self::Sum => "Sum",
             Self::Product => "Product",
             Self::Normalize => "Normalize weights",

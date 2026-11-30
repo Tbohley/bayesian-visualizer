@@ -50,11 +50,15 @@ pub fn load_global_sidebar(mut commands: Commands, global: Query<(Entity, &Globa
         TextColor(NODE_NAME_COLOR),
     ));
 
+    super::task_access::spawn_controls(&mut commands, global_sidebar_entity);
+
     let load_preset_button = commands
         .spawn((
             Name::new("load_preset_button"),
+            super::task_access::PresetAccessButton,
             Button,
             Node {
+                display: Display::None,
                 width: px(SIDEBAR_WIDTH * 0.75),
                 height: px(30),
                 border: UiRect::all(px(5)),

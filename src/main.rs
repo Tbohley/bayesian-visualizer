@@ -100,6 +100,15 @@ fn main() {
             MeshPickingPlugin,
         ))
         .init_resource::<ReducedView>()
+        .init_resource::<sidebar::task_access::TaskAccess>()
+        .add_observer(sidebar::task_access::on_submit_pin)
+        .add_systems(
+            Update,
+            (
+                sidebar::task_access::on_pin_enter,
+                sidebar::task_access::sync_access_controls,
+            ),
+        )
         .init_resource::<HistogramBinCount>()
         .add_observer(on_open_distribution_menu)
         .add_observer(on_open_dataset_menu)

@@ -158,3 +158,12 @@ article iframe {
     flex-basis: auto !important;
   }
 }
+
+/* Study navigation remains separate from the page editor's inline styles. */
+.site-header { justify-content:space-between; gap:16px; }
+.site-nav { flex-shrink:0; }
+.site-nav a { color:inherit; text-underline-offset:3px; }
+.site-nav a:focus-visible { outline:2px solid currentColor; outline-offset:4px; }
+@media (max-width:38rem) {
+  .site-header { font-size:.75rem; line-height:1.3; }
+}

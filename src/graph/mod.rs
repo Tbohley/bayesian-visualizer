@@ -1,5 +1,7 @@
 mod discrete_presets;
+mod study_mixtures;
 pub(crate) use discrete_presets::{discrete_datasets, discrete_presets};
+pub(crate) use study_mixtures::mixture_debugging_preset;
 pub mod edge;
 pub mod load_preset;
 pub mod plate;

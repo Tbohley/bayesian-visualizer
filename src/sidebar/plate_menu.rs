@@ -201,6 +201,7 @@ pub fn on_open_dataset_menu(
     event: On<OpenDatasetMenu>,
     mut commands: Commands,
     datasets: Res<Datasets>,
+    access: Option<Res<super::task_access::TaskAccess>>,
 ) {
     commands.trigger(CloseContextMenus);
     let pos = event.pos;
@@ -218,7 +219,14 @@ pub fn on_open_dataset_menu(
     commands.entity(menu).with_children(|parent| {
         parent.spawn(context_item("No dataset"));
         for dataset in &datasets.datasets {
-            parent.spawn(context_item(&dataset.name));
+            if access
+                .as_deref()
+                .copied()
+                .unwrap_or_default()
+                .allows_dataset(&dataset.name)
+            {
+                parent.spawn(context_item(&dataset.name));
+            }
         }
     });
 }

@@ -7,6 +7,7 @@ mod navigation;
 mod toolbar;
 
 pub use edges::on_edge_click;
+pub(crate) use navigation::fit_model;
 pub use navigation::{
     camera_scale, on_canvas_drag, on_canvas_drag_end, on_canvas_drag_start, over_ui,
 };

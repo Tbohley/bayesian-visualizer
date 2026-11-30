@@ -1,0 +1,81 @@
+{
+  "purpose": "Continue building the Bayesian Visualizer user study. Follow the latest user decisions below; avoid rereading the full chat.",
+  "workspace": "/Users/tobinbohley/School/surp/bayesian-visualizer/src",
+  "study_root": "/Users/tobinbohley/School/surp/user_study",
+  "website": {
+    "hub": "../web/study.html; linked from the homepage header; included in scripts/build-web.sh with study.css and study/*.html.",
+    "instruction_copies": "Published copies are web/study/visualizer-tutorial.html, logistic-regression.html, and mixture-debugging.html. Keep them synchronized when editing original user_study HTML files. Each has its required PIN at the top and navigation back to the hub.",
+    "notebooks": {
+      "tutorial": "https://drive.google.com/file/d/1tDWqa8eD9OoJ9g7BsCjQcQwuIwQ7QYty/view?usp=sharing",
+      "construction": "https://drive.google.com/file/d/1iGwEXTNQRWj297pbOJPg4ZW71O-AY9iS/view?usp=share_link",
+      "debugging": "https://drive.google.com/file/d/1FVEBGq-PBa_MYfax990Bdy7OkoYugMCj/view?usp=share_link"
+    },
+    "validation": "Checked hub and instruction layouts at 1280, 390, and 320px; local links, embedded charts, top PINs, and actual build static copies verified. Changes are local and have not been deployed."
+  },
+  "style": [
+    "Keep task materials compact. No time estimates.",
+    "Provide initial data plots, clear equations/variables/model assumptions, and concise reference material.",
+    "Provide data loading and inference runners, but leave analysis code blank. Do not prescribe analysis procedures or reveal debugging faults to participants.",
+    "Pandas plotting preferred. No CUA screenshot capture; the visualizer tutorial now reuses existing images from the demo article.",
+    "Use numeric PINs with memorable meanings.",
+    "Use the user's Fugue Gaussian Mixture preset in constants.rs as the spacing reference. Compact layouts and fit on screen."
+  ],
+  "pins": {
+    "101010": "Coin tutorial",
+    "731059": "Logistic construction",
+    "112358": "Mixture debugging",
+    "314159": "Full access, all datasets and Load preset"
+  },
+  "intro": {
+    "notebook": "notebooks/bernoulli_programming_tutorial.ipynb",
+    "visualizer": "visualizer_tutorial.html and published web/study/visualizer-tutorial.html now use the demo website article with all 11 existing screenshots. PIN101010 stays at top. Four questions ask about the model, p/n, constants2/1, and the plate; three light analysis questions ask for posterior mean p, P(p>0.5), and comparison with observed heads fraction. Inference uses seed2026,400 warmup,1200 retained samples, matching the programming tutorial settings. The old long walkthrough with40 screenshot placeholders has been replaced.",
+    "context": "Coin bias.",
+    "engine": "Coin tutorial is fully built, uses user-supplied simple Beta(2,2) / Binomial(1,p) graph. No floating 20 node."
+  },
+  "construction": {
+    "programming": "notebooks/linear_regression_construction.ipynb",
+    "visualizer": "task_2/logistic_regression_visualizer.html",
+    "linear": "Plant growth; prepared x=(light_hours-6)/2; Normal(intercept+slope*x, 2); independent priors intercept Normal(12,5), slope Normal(0,5).",
+    "logistic": "Inspection failure; x=(temperature_c-70)/10; probability=sigmoid(intercept+slope*x); failed~Binomial(1,probability); independent Normal(0,1.5) coefficient priors. Initial visual is stacked pass/fail bars by 5 C ranges, not scatter.",
+    "questions": [
+      "Interpret slope with 95% credible interval.",
+      "Programming: P(mean growth of 20 new plants at 8 hours/day <14 mm), recommend if risk must be below10%.",
+      "Engine: P(more than8 failures among20 components at75 C), recommend if risk must be below10%."
+    ],
+    "scaffolding": "Only setup, scatter plot in notebook, blank model, inference runner and blank analysis; no computed summaries or prediction helpers."
+  },
+  "debugging": {
+    "programming": "notebooks/mixture_debugging.ipynb",
+    "visualizer": "task_3/mixture_debugging_visualizer.html",
+    "private_notes": "facilitator/task_3_notes.json",
+    "programming_data": "task_3/data/crate_weights.csv:320 crates from THREE groups, centers20/50/70 kg, SD4, sizes80/120/120.",
+    "programming_fault": "THREE component model; means~Normal([40,50,70],0.5), proportions~Dirichlet(ones(3)); only intended fault is poor mean priors. Reference broadening SD to10 moves isolated mean28.81 ->19.83.",
+    "programming_question": "P(new crate <30kg); is20% small-load conveyor capacity sufficient?",
+    "engine_data": "task_3/data/parcel_weights.csv:320 parcels, FOUR groups at2/4.5/7/8.8kg, SD0.6, sizes80/75/90/75; seed3902. Last center was recently moved9 ->8.8.",
+    "engine_fault": "Starting model has THREE components. Current mean prior centers2/4.5/7.9, SD2.5; raw mixing weights Gamma(1,1), Collect+Normalize, Categorical bundle and Multiplex mean selector; observed weight_kg in plate and new_weight prediction outside.",
+    "engine_question": "P(new parcel >8kg); is20% heavy-parcel lane capacity sufficient?",
+    "latest_change": "Notebook model AND dataset were changed to3 groups so it does not give away the4-group answer in visualizer."
+  },
+  "code_changes": [
+    "nodes/operation.rs: menu label Sigmoid, internal InverseLogit unchanged.",
+    "sidebar/task_access.rs: PINs and dataset restrictions.",
+    "graph/study_mixtures.rs: compact debugging graph, 3-component starting /4-component reference.",
+    "graph/load_preset.rs: task loading; presets auto-frame via shared camera-fit helper.",
+    "graph/discrete_presets.rs: bundled datasets.",
+    "ui/editor/navigation.rs and ui/editor.rs: shared fit helper export."
+  ],
+  "reference_document": "/Users/tobinbohley/School/surp/irb/Interview_Script.docx: reference only, unchanged. Think aloud; construction and analysis are study outcomes.",
+  "validation": [
+    "Latest engine full test run:192 passed,1 ignored before small9->8.8 data tweak.",
+    "Latest notebook: both faulty and repaired THREE-component models ran successfully;3-column parameter arrays checked.",
+    "A native linker issue earlier was fixed with cargo clean --package bayesian-visualizer and rebuilding; tests alone previously missed it.",
+    "Native app must restart to use updated embedded datasets."
+  ],
+  "cautions": [
+    "Worktree has extensive unrelated user changes; do not git restore whole files.",
+    "Study files and assets are outside writable src root; writes there have required reviewed escalation.",
+    "No agent delegation unless explicitly requested.",
+    "The visualizer tutorial was rebuilt from the demo article; keep its published and original study copies synchronized.",
+    "No actual manual chat compaction tool is exposed. This JSON is a handoff, not proof of automatic compaction."
+  ]
+}

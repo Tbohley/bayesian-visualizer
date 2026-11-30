@@ -62,6 +62,14 @@ impl Command for SidebarEdit {
                 }
             }
             Self::Dataset(entity, name) => {
+                if !world
+                    .get_resource::<super::task_access::TaskAccess>()
+                    .copied()
+                    .unwrap_or_default()
+                    .allows_dataset(&name)
+                {
+                    return;
+                }
                 let dataset = world
                     .get_resource::<Datasets>()
                     .and_then(|data| data.datasets.iter().find(|d| d.name == name))
