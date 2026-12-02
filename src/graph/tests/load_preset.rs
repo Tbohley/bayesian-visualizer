@@ -388,26 +388,23 @@ fn debugging_mixtures_compile_and_run_with_three_or_four_components() {
         let compiled = &app.world().resource::<GraphIRResource>().0;
         assert_eq!(compiled.graph().plates[&100].n, 320);
         assert_eq!(compiled.node_plate_path(50), Some(&[100][..]));
-        assert_eq!(compiled.node_plate_path(60), Some(&[][..]));
+        for id in [50, 51, 52] {
+            assert_eq!(compiled.node_plate_path(id), Some(&[100][..]));
+        }
+        for id in [60, 61, 62] {
+            assert!(!compiled.graph().nodes.contains_key(&id));
+        }
         let result = compiled.run_inference(42, 3000, 1000).unwrap();
         assert_eq!(result.n_samples, 3000);
-        let future = result.samples_for_node(62).unwrap();
-        assert_eq!(future.len(), 1);
-        assert!(
-            future[0]
-                .samples
-                .iter()
-                .all(|sample| sample.value.is_finite())
-        );
-        for id in [50, 60] {
-            for instance in result.samples_for_node(id).unwrap() {
-                assert!(
-                    instance
-                        .samples
-                        .iter()
-                        .all(|sample| sample.value >= 0. && sample.value < components as f64)
-                );
-            }
+        let bundles = result.samples_for_node(50).unwrap();
+        assert_eq!(bundles.len(), 320);
+        for instance in bundles {
+            assert!(
+                instance
+                    .samples
+                    .iter()
+                    .all(|sample| sample.value >= 0. && sample.value < components as f64)
+            );
         }
     }
 }

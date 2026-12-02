@@ -199,6 +199,15 @@ pub fn on_open_param_link_menu(
         .observe(on_pick_param)
         .id();
 
+    commands.entity(menu).with_child((
+        Name::new("remove parameter"),
+        ParamMenuItem {
+            entity: None,
+            param_num: event.param_num,
+        },
+        dropdown::item("Remove parameter"),
+    ));
+
     if link_labels.is_empty() {
         commands
             .entity(menu)
@@ -215,7 +224,10 @@ pub fn on_open_param_link_menu(
 pub fn param_context_item(text: String, entity: Entity, param_num: usize) -> impl Bundle {
     (
         Name::new(format!("item-{text}")),
-        ParamMenuItem { entity, param_num },
+        ParamMenuItem {
+            entity: Some(entity),
+            param_num,
+        },
         dropdown::item(&text),
     )
 }

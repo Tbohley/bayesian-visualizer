@@ -291,9 +291,9 @@ fn debugging_pin_loads_complete_mixture_and_only_its_dataset() {
         3
     );
     assert!(
-        nodes
+        !nodes
             .iter(world)
-            .any(|node| node.name.as_deref() == Some("new_weight"))
+            .any(|node| matches!(node.name.as_deref(), Some("new_type" | "new_weight")))
     );
     assert!(!TaskAccess::MixtureDebugging.allows_dataset("component_failures.csv"));
 }

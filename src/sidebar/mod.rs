@@ -189,7 +189,7 @@ pub struct ContextMenu;
 
 #[derive(Component)]
 pub struct ParamMenuItem {
-    pub entity: Entity,
+    pub entity: Option<Entity>,
     pub param_num: usize,
 }
 

@@ -246,7 +246,7 @@ pub fn update_histogram_selection_controls(
             .as_ref()
             .map(|summary| {
                 summary
-                    .0
+                    .moments
                     .iter()
                     .map(|(label, stats)| {
                         if stats.count == 0. {
@@ -268,7 +268,7 @@ pub fn update_histogram_selection_controls(
     }
     let count = summary
         .as_ref()
-        .and_then(|s| s.0.first())
+        .and_then(|s| s.moments.first())
         .map(|(_, stats)| stats.count)
         .unwrap_or_else(|| {
             view.map_or_else(
@@ -280,7 +280,16 @@ pub fn update_histogram_selection_controls(
         status.0 = if pending {
             "Updating selection...".to_string()
         } else {
-            format!("{} samples selected", format_count(count))
+            let total = summary.as_ref().map_or(0., |summary| summary.total_count);
+            let fraction = if total > 0. {
+                (count / total).clamp(0., 1.)
+            } else {
+                0.
+            };
+            format!(
+                "{} samples selected\nfrac = {fraction:.4}",
+                format_count(count)
+            )
         };
     }
 }

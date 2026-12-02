@@ -475,6 +475,175 @@ fn shift_temporarily_links_and_release_restores_selection_and_cursor() {
     pointer(&mut app, source, Vec2::new(700., 300.), click());
     assert_eq!(links.iter(app.world()).count(), 1);
 }
+
+#[test]
+fn vector_links_reuse_empty_slots_then_stay_unassigned_and_undo_as_one_edit() {
+    use bevy::picking::{backend::HitData, pointer::PointerButton};
+    let mut app = test_app();
+    app.add_observer(crate::nodes::autofill_next_param);
+    app.world_mut().resource_mut::<Editor>().tool = Tool::Edge;
+    let sources = (1..=3)
+        .map(|id| {
+            app.world_mut()
+                .spawn((
+                    GraphNode(id),
+                    Transform::from_xyz(id as f32 * 60., 100., 1.),
+                    ScalarNode {
+                        val: id as f64,
+                        name: None,
+                    },
+                ))
+                .observe(crate::nodes::on_node_click)
+                .id()
+        })
+        .collect::<Vec<_>>();
+    let target = app
+        .world_mut()
+        .spawn((
+            GraphNode(4),
+            Transform::from_xyz(200., 0., 1.),
+            ComputeNode {
+                operation: Operation::Collect,
+                params: compute_params(&Operation::Collect),
+            },
+        ))
+        .observe(crate::nodes::on_node_click)
+        .id();
+    app.update();
+    let click = || Click {
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0., None, None),
+        duration: std::time::Duration::from_millis(50),
+        count: 1,
+    };
+    for (index, &source) in sources.iter().enumerate() {
+        pointer(&mut app, source, Vec2::new(700., 300.), click());
+        pointer(&mut app, target, Vec2::new(800., 400.), click());
+        app.update();
+        let params = &app.world().get::<ComputeNode>(target).unwrap().params;
+        assert_eq!(params.len(), 2);
+        if index < 2 {
+            assert_eq!(params[index].1, Some(source));
+        } else {
+            assert!(params.iter().all(|param| param.1 != Some(source)));
+        }
+    }
+    // Reconnecting an existing source must not create a duplicate element.
+    pointer(&mut app, sources[2], Vec2::new(700., 300.), click());
+    pointer(&mut app, target, Vec2::new(800., 400.), click());
+    assert_eq!(
+        app.world().get::<ComputeNode>(target).unwrap().params.len(),
+        2
+    );
+    let unfinished = app
+        .world_mut()
+        .query_filtered::<Entity, With<UnfinishedLink>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut().despawn(unfinished);
+    app.world_mut()
+        .resource_mut::<super::super::history::HistoryRequest>()
+        .0 = Some(false);
+    app.update();
+    let restored = app
+        .world_mut()
+        .query::<(&GraphNode, &ComputeNode)>()
+        .iter(app.world())
+        .find(|(id, _)| id.0 == 4)
+        .unwrap()
+        .1;
+    assert_eq!(restored.params.len(), 2);
+    let mut links = app
+        .world_mut()
+        .query_filtered::<&GraphLink, Without<UnfinishedLink>>();
+    assert_eq!(links.iter(app.world()).count(), 2);
+    app.world_mut()
+        .resource_mut::<super::super::history::HistoryRequest>()
+        .0 = Some(true);
+    app.update();
+    let restored = app
+        .world_mut()
+        .query::<(&GraphNode, &ComputeNode)>()
+        .iter(app.world())
+        .find(|(id, _)| id.0 == 4)
+        .unwrap()
+        .1;
+    assert_eq!(restored.params.len(), 2);
+    let ids = restored
+        .params
+        .iter()
+        .map(|param| app.world().get::<GraphNode>(param.1.unwrap()).unwrap().0)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec![1, 2]);
+    assert_eq!(links.iter(app.world()).count(), 3);
+}
+
+#[test]
+fn fixed_arity_nodes_accept_links_without_replacing_filled_inputs() {
+    use bevy::picking::{backend::HitData, pointer::PointerButton};
+    let mut app = test_app();
+    app.add_observer(crate::nodes::autofill_next_param);
+    let sources = (1..=3)
+        .map(|id| {
+            app.world_mut()
+                .spawn((
+                    GraphNode(id),
+                    Transform::from_xyz(id as f32 * 60., 100., 1.),
+                    ScalarNode {
+                        val: id as f64,
+                        name: None,
+                    },
+                ))
+                .id()
+        })
+        .collect::<Vec<_>>();
+    let target = app
+        .world_mut()
+        .spawn((
+            GraphNode(4),
+            Transform::from_xyz(200., 0., 1.),
+            ComputeNode {
+                operation: Operation::Add,
+                params: vec![
+                    ParamValue("first", Some(sources[0])),
+                    ParamValue("second", Some(sources[1])),
+                ],
+            },
+        ))
+        .observe(crate::nodes::on_node_click)
+        .id();
+    let link = app
+        .world_mut()
+        .spawn((
+            GraphLink {
+                from: sources[2],
+                to: None,
+            },
+            UnfinishedLink,
+        ))
+        .id();
+    pointer(
+        &mut app,
+        target,
+        Vec2::new(800., 400.),
+        Click {
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0., None, None),
+            duration: std::time::Duration::from_millis(50),
+            count: 1,
+        },
+    );
+    assert!(app.world().get::<UnfinishedLink>(link).is_none());
+    assert_eq!(app.world().get::<GraphLink>(link).unwrap().to, Some(target));
+    let params = &app.world().get::<ComputeNode>(target).unwrap().params;
+    assert_eq!(params[0].1, Some(sources[0]));
+    assert_eq!(params[1].1, Some(sources[1]));
+    assert_eq!(
+        app.world().get::<ComputeNode>(target).unwrap().params.len(),
+        2
+    );
+}
+
 #[test]
 fn fit_reserves_identical_space_with_panels_closed_and_open() {
     use bevy::picking::{backend::HitData, pointer::PointerButton};
@@ -1328,7 +1497,7 @@ fn analysis_sidebar_and_pencil_require_entering_edit_mode_before_deleting_draws(
 }
 
 #[test]
-fn mode_button_changes_icons_and_shows_its_next_action_beside_the_cursor() {
+fn mode_button_keeps_pencil_in_analysis_and_shows_its_next_action_beside_the_cursor() {
     use bevy::picking::{backend::HitData, pointer::PointerButton};
     let mut app = test_app();
     let mode_button = button(&mut app, Action::Edit);
@@ -1375,7 +1544,7 @@ fn mode_button_changes_icons_and_shows_its_next_action_beside_the_cursor() {
     assert_eq!(*app.world().resource::<EditorMode>(), EditorMode::Analysis);
     assert_eq!(
         icon.single(app.world()).unwrap().image,
-        app.world().resource::<ModeIcons>().analysis
+        app.world().resource::<ModeIcons>().pencil
     );
     assert_eq!(
         tooltip.single(app.world()).unwrap().1.0,

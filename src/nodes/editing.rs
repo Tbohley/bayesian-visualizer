@@ -13,9 +13,9 @@ pub fn autofill_next_param(
     mut compute_nodes: Query<&mut ComputeNode>,
 ) {
     let params = if let Ok(node) = random_nodes.get_mut(event.node) {
-        node.into_inner().params.as_mut_slice()
+        &mut node.into_inner().params
     } else if let Ok(node) = compute_nodes.get_mut(event.node) {
-        node.into_inner().params.as_mut_slice()
+        &mut node.into_inner().params
     } else {
         return;
     };

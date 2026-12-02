@@ -9,11 +9,7 @@ pub(super) fn update_mode_toggle(
     window: Single<&Window>,
     mut tooltip: Single<(&mut Node, &mut Text), With<ModeTooltip>>,
 ) {
-    icon.image = if mode.is_analysis() {
-        icons.analysis.clone()
-    } else {
-        icons.pencil.clone()
-    };
+    icon.image = icons.pencil.clone();
     let (node, text) = &mut *tooltip;
     text.0 = if mode.is_analysis() {
         "switch to edit mode"
@@ -70,7 +66,6 @@ pub(super) fn spawn_toolbar(
     ));
     commands.insert_resource(ModeIcons {
         pencil: images.add(icon_image(Action::Edit)),
-        analysis: images.add(icon_image(Action::Analyze)),
     });
     commands.spawn((
         ModeTooltip,
@@ -411,7 +406,6 @@ fn toolbar_action(
         return;
     }
     match button.action {
-        Action::Analyze => {}
         Action::Grip => {}
         Action::Edit => {
             if mode.is_analysis() {

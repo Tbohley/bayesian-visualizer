@@ -135,7 +135,12 @@ pub fn open_histogram_panel(
                         })
                         .collect::<Vec<_>>()
                 });
-                super::selection_stats::publish(&mut commands, &label, selected_values.as_deref());
+                super::selection_stats::publish(
+                    &mut commands,
+                    &label,
+                    selected_values.as_deref(),
+                    count,
+                );
                 let heading = format!(
                     "Posterior samples - {label}\n{} instances x {} draws",
                     paths.len(),
@@ -205,6 +210,7 @@ pub fn open_histogram_panel(
         &mut commands,
         &selection_label,
         highlighted_samples.as_deref(),
+        full_samples.samples.len() as f64,
     );
     let displayed_sample_count = highlighted_samples
         .as_deref()
@@ -351,7 +357,7 @@ fn open_plate_index_panel(
         .collect::<Vec<_>>();
     let histogram = build_weighted_histogram(&weighted, bin_count, domain)
         .expect("validated positive plate extent makes a valid index histogram");
-    let highlighted_histogram = selections
+    let selected_samples = selections
         .and_then(|selections| {
             selections
                 .ranges_by_plate
@@ -359,15 +365,23 @@ fn open_plate_index_panel(
                 .map(|_| selections)
         })
         .map(|selections| {
-            let selected = weighted
+            weighted
                 .iter()
                 .enumerate()
                 .filter(|(index, _)| selections.contains(plate_id, *index))
                 .map(|(_, sample)| sample.clone())
-                .collect::<Vec<_>>();
-            build_weighted_histogram(&selected, bin_count, domain)
-                .expect("selected plate indices share the validated index domain")
+                .collect::<Vec<_>>()
         });
+    let highlighted_histogram = selected_samples.as_ref().map(|selected| {
+        build_weighted_histogram(selected, bin_count, domain)
+            .expect("selected plate indices share the validated index domain")
+    });
+    super::selection_stats::publish(
+        commands,
+        &format!("Plate {plate_id} index"),
+        selected_samples.as_deref(),
+        extent as f64,
+    );
     let samples = (0..extent)
         .map(|index| HistogramSample {
             instance: index,
@@ -500,7 +514,12 @@ fn open_observed_data_panel(
     let has_selection = selections.is_some_and(|s| !s.entries.is_empty())
         || plate_selections.is_some_and(|s| !s.ranges_by_plate.is_empty());
     let highlighted = has_selection.then_some(highlighted);
-    super::selection_stats::publish(commands, node_label, highlighted.as_deref());
+    super::selection_stats::publish(
+        commands,
+        node_label,
+        highlighted.as_deref(),
+        raw.len() as f64,
+    );
     let highlighted_histogram = highlighted.as_deref().map(|samples| {
         build_weighted_histogram(samples, bin_count, histogram.domain)
             .expect("selected observed rows share the full observed-data domain")

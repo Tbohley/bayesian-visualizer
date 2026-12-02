@@ -5,7 +5,7 @@ use super::*;
 pub(crate) enum SidebarEdit {
     Operation(Entity, Operation),
     Distribution(Entity, String),
-    Parameter(Entity, usize, Entity),
+    Parameter(Entity, usize, Option<Entity>),
     Dataset(Entity, String),
     Mapping(Entity, Entity, String),
     Scalar(Entity, f64),
@@ -53,11 +53,11 @@ impl Command for SidebarEdit {
             Self::Parameter(entity, index, source) => {
                 if let Some(mut node) = world.get_mut::<RandomNode>(entity) {
                     if let Some(param) = node.params.get_mut(index) {
-                        param.1 = Some(source);
+                        param.1 = source;
                     }
                 } else if let Some(mut node) = world.get_mut::<ComputeNode>(entity) {
                     if let Some(param) = node.params.get_mut(index) {
-                        param.1 = Some(source);
+                        param.1 = source;
                     }
                 }
             }

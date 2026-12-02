@@ -88,6 +88,23 @@ impl Value {
         }
     }
 
+    /// Convert only finite, whole real scalars within the signed integer range.
+    /// The exclusive upper bound avoids f64 rounding i64::MAX up to 2^63.
+    pub(crate) fn integer_scalar(&self) -> Result<i64, String> {
+        match self {
+            Self::Integer(value) => Ok(*value),
+            Self::Real(value)
+                if value.is_finite()
+                    && value.fract() == 0.0
+                    && *value >= i64::MIN as f64
+                    && *value < -(i64::MIN as f64) =>
+            {
+                Ok(*value as i64)
+            }
+            _ => Err("expected an integer scalar or a whole-number real scalar".into()),
+        }
+    }
+
     /// Dataset columns are scalar f64s today. Never silently truncate a value
     /// when a column supplies an explicitly integer node.
     pub(crate) fn observation(value: f64, expected: ValueType) -> Result<Self, String> {

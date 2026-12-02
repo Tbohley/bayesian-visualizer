@@ -234,3 +234,87 @@ fn runtime_vector_broadcasting_survives_sampling_and_replay() {
     );
     assert_eq!(result.samples_by_node[&3].len(), 4);
 }
+
+#[test]
+fn whole_real_scalars_supply_integer_parameters_without_changing_the_source_type() {
+    let mut graph = GraphIR::new();
+    constant(&mut graph, 1, Value::Real(4.0));
+    constant(&mut graph, 2, Value::Real(2.0));
+    compute(&mut graph, 3, Operation::Divide, &[1, 2]);
+    constant(&mut graph, 4, Value::RealVector(vec![10., 20., 30.].into()));
+    compute(&mut graph, 5, Operation::Index, &[4, 3]);
+    constant(&mut graph, 6, Value::Real(1.0));
+    graph.nodes.insert(
+        7,
+        NodeIR::Random {
+            dist_type: "Binomial".into(),
+            params: vec![ParamIR { from_node: 3 }, ParamIR { from_node: 6 }],
+        },
+    );
+    let compiled = graph.compile_checked().unwrap();
+    assert_eq!(compiled.node_shapes()[&3].value_type, ValueType::REAL);
+    let values = compiled.graph().ancestral_sample().unwrap();
+    assert_eq!(values[&5], ModelResult::Scalar(30.));
+    assert_eq!(values[&7], ModelResult::Integer(2));
+}
+
+#[test]
+fn fractional_and_out_of_range_real_integer_parameters_are_compile_errors() {
+    for value in [
+        0.5,
+        f64::INFINITY,
+        f64::NAN,
+        2_f64.powi(63),
+        -2_f64.powi(64),
+    ] {
+        for index in [true, false] {
+            let mut graph = GraphIR::new();
+            constant(&mut graph, 1, Value::Real(value));
+            if index {
+                constant(&mut graph, 2, Value::RealVector(vec![1., 2.].into()));
+                compute(&mut graph, 3, Operation::Index, &[2, 1]);
+            } else {
+                constant(&mut graph, 2, Value::Real(0.5));
+                graph.nodes.insert(
+                    3,
+                    NodeIR::Random {
+                        dist_type: "Binomial".into(),
+                        params: vec![ParamIR { from_node: 1 }, ParamIR { from_node: 2 }],
+                    },
+                );
+            }
+            assert!(graph.compile_checked().is_err());
+        }
+    }
+}
+
+#[test]
+fn mapped_real_scalars_convert_to_integer_trials_per_plate_instance() {
+    let mut graph = GraphIR::new();
+    constant(&mut graph, 1, Value::Real(0.));
+    constant(&mut graph, 2, Value::Real(1.));
+    graph.nodes.insert(
+        3,
+        NodeIR::Random {
+            dist_type: "Binomial".into(),
+            params: vec![ParamIR { from_node: 1 }, ParamIR { from_node: 2 }],
+        },
+    );
+    plate(&mut graph, vec![1, 3]);
+    let rows = graph.plates.get_mut(&10).unwrap();
+    rows.mapping.insert(1, "n".into());
+    rows.data.insert("n".into(), vec![2., 3.]);
+    let values = graph.ancestral_sample().unwrap();
+    assert_eq!(
+        values[&3],
+        ModelResult::Plate(vec![ModelResult::Integer(2), ModelResult::Integer(3)])
+    );
+    graph
+        .plates
+        .get_mut(&10)
+        .unwrap()
+        .data
+        .get_mut("n")
+        .unwrap()[1] = 3.5;
+    assert!(graph.compile_checked().is_err());
+}

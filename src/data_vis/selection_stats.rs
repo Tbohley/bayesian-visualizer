@@ -58,16 +58,26 @@ impl SelectionMoments {
     }
 }
 #[derive(Resource, Default)]
-pub(crate) struct SelectionSummary(pub Vec<(String, SelectionMoments)>);
+pub(crate) struct SelectionSummary {
+    pub moments: Vec<(String, SelectionMoments)>,
+    /// Full population in the same units as the selected counts (rows or instance-draws).
+    pub total_count: f64,
+}
 #[derive(Component)]
 pub struct SelectionSummaryText;
 
-pub(super) fn publish(commands: &mut Commands, label: &str, samples: Option<&[WeightedSample]>) {
-    commands.insert_resource(SelectionSummary(
-        samples
+pub(super) fn publish(
+    commands: &mut Commands,
+    label: &str,
+    samples: Option<&[WeightedSample]>,
+    total_count: f64,
+) {
+    commands.insert_resource(SelectionSummary {
+        moments: samples
             .map(|s| vec![(label.to_string(), SelectionMoments::from_samples(s))])
             .unwrap_or_default(),
-    ));
+        total_count,
+    });
 }
 
 #[cfg(test)]
@@ -121,7 +131,10 @@ mod sidebar_tests {
         for value in [1., 2., 3.] {
             moments.add(value, 1.);
         }
-        app.insert_resource(SelectionSummary(vec![("x".into(), moments)]));
+        app.insert_resource(SelectionSummary {
+            moments: vec![("x".into(), moments)],
+            total_count: 12.,
+        });
         app.world_mut()
             .spawn((HistogramSelectionControls, Node::default()));
         let status = app
@@ -137,12 +150,42 @@ mod sidebar_tests {
             .unwrap();
         assert_eq!(
             app.world().get::<Text>(status).unwrap().0,
-            "3 samples selected"
+            "3 samples selected\nfrac = 0.2500"
         );
         let text = &app.world().get::<Text>(text).unwrap().0;
         assert!(text.contains("Mean: 2.0000"));
         assert!(text.contains("SD: 1.0000"));
         assert!(text.contains("Min: 1.0000"));
         assert!(text.contains("Max: 3.0000"));
+    }
+
+    #[test]
+    fn selection_fraction_uses_one_population_for_joint_axes_and_handles_empty_totals() {
+        let mut app = App::new();
+        app.insert_resource(PlateIndexSelections {
+            ranges_by_plate: HashMap::from([(1, vec![(0, 0)])]),
+        });
+        app.world_mut()
+            .spawn((HistogramSelectionControls, Node::default()));
+        let status = app
+            .world_mut()
+            .spawn((HistogramSelectionStatus, Text::new("")))
+            .id();
+        for (selected, total, expected) in [
+            (2500., 10000., "2500 samples selected\nfrac = 0.2500"),
+            (2500., 20000., "2500 samples selected\nfrac = 0.1250"),
+            (0., 0., "0 samples selected\nfrac = 0.0000"),
+        ] {
+            let mut moments = SelectionMoments::default();
+            moments.add(1., selected);
+            app.insert_resource(SelectionSummary {
+                moments: vec![("x".into(), moments), ("y".into(), moments)],
+                total_count: total,
+            });
+            app.world_mut()
+                .run_system_once(update_histogram_selection_controls)
+                .unwrap();
+            assert_eq!(app.world().get::<Text>(status).unwrap().0, expected);
+        }
     }
 }

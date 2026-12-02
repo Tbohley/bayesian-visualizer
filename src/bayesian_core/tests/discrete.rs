@@ -79,7 +79,7 @@ fn invalid_types_probabilities_and_observations_fail_compilation() {
         assert!(g.compile().is_err());
     }
     for (trials, p, observed) in [
-        (Value::Real(10.), 0.5, 1.),
+        (Value::Real(10.5), 0.5, 1.),
         (Value::Integer(-1), 0.5, 0.),
         (Value::Integer(2), 1.2, 1.),
         (Value::Integer(2), 0.5, 3.),

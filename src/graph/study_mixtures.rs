@@ -11,7 +11,7 @@ pub(crate) fn mixture_debugging_preset() -> GraphPreset {
 pub(super) fn mixture_debugging_model(components: usize) -> GraphPreset {
     assert!(matches!(components, 3 | 4));
     let centers: &[f64] = if components == 3 {
-        &[2., 4.5, 7.9]
+        &[2., 4.5, 7.]
     } else {
         &[2., 4.5, 7., 8.8]
     };
@@ -48,29 +48,11 @@ pub(super) fn mixture_debugging_model(components: usize) -> GraphPreset {
     }
     nodes.push(compute(40, 340., 130., Operation::Collect, &weights));
     nodes.push(compute(41, 340., 40., Operation::Normalize, &[40]));
-    for (class_id, mux_id, reading_id, x, y, class_name, reading_name) in [
-        (50, 51, 52, -80., -75., "bundle", "weight_kg"),
-        (60, 61, 62, 270., -75., "new_type", "new_weight"),
-    ] {
-        nodes.push(random(class_id, x, y, class_name, "Categorical", &[41]));
-        let mut sources = vec![class_id];
-        sources.extend(&means);
-        nodes.push(compute(
-            mux_id,
-            x + 130.,
-            y - 15.,
-            Operation::Multiplex,
-            &sources,
-        ));
-        nodes.push(random(
-            reading_id,
-            x + 130.,
-            y - 135.,
-            reading_name,
-            "Normal",
-            &[mux_id, 3],
-        ));
-    }
+    nodes.push(random(50, -80., -75., "bundle", "Categorical", &[41]));
+    let mut sources = vec![50];
+    sources.extend(means);
+    nodes.push(compute(51, 50., -90., Operation::Multiplex, &sources));
+    nodes.push(random(52, 50., -210., "weight_kg", "Normal", &[51, 3]));
     GraphPreset {
         id: "mixture_debugging",
         title: "Mixture debugging",

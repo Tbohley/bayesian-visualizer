@@ -8,7 +8,7 @@ use super::{inference::reopen_selected_histogram, ir::compile_plate_irs};
 use crate::{
     constants::{ERR_COLOR, SAMPLE_COLOR},
     data_vis::{CloseHistogramPanel, PlateIndexSelections, SampleSelections},
-    graph::{Plate, print_graph_preset},
+    graph::{GraphLink, Plate, UnfinishedLink, print_graph_preset},
     nodes::{ComputeNode, GraphNode, IntegerScalar, RandomNode, ScalarNode, VectorNode},
     sidebar::SetInferenceControlsEnabled,
     ui::{ErrorToast, ShowCompilationErrorMarkers},
@@ -61,6 +61,7 @@ pub fn compile(
     node_ids: Query<(Entity, &GraphNode)>,
     node_positions: Query<(&GraphNode, &Transform), Without<Plate>>,
     plates: Query<(&GraphNode, &Plate)>,
+    links: Query<&GraphLink, Without<UnfinishedLink>>,
 ) {
     if let Some(job) = inference_job {
         job.control.discard_result.store(true, Ordering::Relaxed);
@@ -82,6 +83,35 @@ pub fn compile(
     commands.remove_resource::<SampleSelections>();
     commands.remove_resource::<PlateIndexSelections>();
     commands.trigger(CloseHistogramPanel);
+    let unused_link = links.iter().find(|link| {
+        let Some(target) = link.to else {
+            return false;
+        };
+        let params = rand_nodes
+            .get(target)
+            .map(|(_, node)| &node.params)
+            .ok()
+            .or_else(|| compute_nodes.get(target).ok().map(|(_, node)| &node.params));
+        !params.is_some_and(|params| params.iter().any(|param| param.1 == Some(link.from)))
+    });
+    if let Some(link) = unused_link {
+        let source = node_ids.get(link.from).ok().map(|(_, node)| node.0);
+        let target = link
+            .to
+            .and_then(|entity| node_ids.get(entity).ok().map(|(_, node)| node.0));
+        report_compilation_error(
+            &mut commands,
+            format!(
+                "Unused link from node {} to node {}: assign it to a parameter or remove the link.",
+                source.map_or_else(|| "?".into(), |id| id.to_string()),
+                target.map_or_else(|| "?".into(), |id| id.to_string())
+            ),
+            source.into_iter().chain(target).collect(),
+        );
+        commands.remove_resource::<GraphIRResource>();
+        commands.trigger(SetInferenceControlsEnabled(false));
+        return;
+    }
     let graph = compile_ir(
         &rand_nodes,
         &compute_nodes,

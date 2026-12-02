@@ -100,7 +100,10 @@ pub fn on_node_click(
     event: On<Pointer<Click>>,
     mut commands: Commands,
     input: Res<ButtonInput<KeyCode>>,
-    mut unfinished_link: Query<(Entity, &mut GraphLink), With<UnfinishedLink>>,
+    links: (
+        Query<(Entity, &mut GraphLink), With<UnfinishedLink>>,
+        Query<&GraphLink, Without<UnfinishedLink>>,
+    ),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     transforms: Query<&mut Transform>,
@@ -120,6 +123,7 @@ pub fn on_node_click(
     ),
 ) {
     let (editor, mode, graph) = view_state;
+    let (mut unfinished_link, graph_links) = links;
     if event.button != bevy::picking::pointer::PointerButton::Primary
         || input.pressed(KeyCode::Space)
         || editor.dragged
@@ -167,18 +171,18 @@ pub fn on_node_click(
             return;
         }
         let target = event.event_target();
-        let free_input = random_nodes
-            .get(target)
-            .map(|n| &n.params)
-            .ok()
-            .or_else(|| compute_nodes.get(target).map(|n| &n.params).ok())
-            .is_some_and(|params| {
-                params.iter().any(|p| p.1.is_none())
-                    && !params.iter().any(|p| p.1 == Some(ends.from))
-            });
-        if !free_input && ends.from != target {
+        let accepts_links = random_nodes.contains(target) || compute_nodes.contains(target);
+        let duplicate = graph_links
+            .iter()
+            .any(|link| link.from == ends.from && link.to == Some(target));
+        if ends.from != target && (!accepts_links || duplicate) {
             commands.trigger(ErrorToast {
-                text: "Choose a destination with a free input parameter.".into(),
+                text: if duplicate {
+                    "These nodes are already linked."
+                } else {
+                    "Choose a destination with input parameters."
+                }
+                .into(),
                 color: ERR_COLOR,
             });
             return;

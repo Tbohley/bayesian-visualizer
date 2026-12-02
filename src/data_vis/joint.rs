@@ -106,10 +106,13 @@ pub fn open_joint_distribution_view(
     };
     let x_label_text = label(x_node_id, &data.x);
     let y_label_text = label(y_node_id, &data.y);
-    commands.insert_resource(super::selection_stats::SelectionSummary(vec![
-        (x_label_text.clone(), summary.selected_moments[0]),
-        (y_label_text.clone(), summary.selected_moments[1]),
-    ]));
+    commands.insert_resource(super::selection_stats::SelectionSummary {
+        moments: vec![
+            (x_label_text.clone(), summary.selected_moments[0]),
+            (y_label_text.clone(), summary.selected_moments[1]),
+        ],
+        total_count: summary.counts.iter().sum::<usize>() as f64,
+    });
     let scroll = old_sidebars
         .iter()
         .find_map(|(_, scroll, view)| {
@@ -271,10 +274,13 @@ pub fn open_joint_distribution_view(
                 }
             }
         }
-        commands.insert_resource(super::selection_stats::SelectionSummary(vec![
-            (x_label_text.clone(), stats[0]),
-            (y_label_text.clone(), stats[1]),
-        ]));
+        commands.insert_resource(super::selection_stats::SelectionSummary {
+            moments: vec![
+                (x_label_text.clone(), stats[0]),
+                (y_label_text.clone(), stats[1]),
+            ],
+            total_count: summary.inferred_rows.len() as f64,
+        });
     }
     let top_hist = spawn_marginal_histogram(
         &mut commands,

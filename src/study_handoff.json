@@ -18,6 +18,8 @@
     "Provide data loading and inference runners, but leave analysis code blank. Do not prescribe analysis procedures or reveal debugging faults to participants.",
     "Pandas plotting preferred. No CUA screenshot capture; the visualizer tutorial now reuses existing images from the demo article.",
     "Use numeric PINs with memorable meanings.",
+    "Use plain ASCII x for element-remove buttons. The multiplication-sign character U+00D7 rendered as a missing-glyph box; the user explicitly said not to use it again in UI labels.",
+    "Glyph audit confirmed Bevy’s bundled FiraMono-subset lacks U+2192 (Multiplex class labels, sidebar/link_params.rs), U+00B7 (vector heading, sidebar/vector_menu.rs), and U+2013 (joint-view pagination, data_vis/joint.rs). These three UI occurrences were reported and remain unchanged pending further direction. U+2014 appears only in a preset-loading console log, graph/load_preset.rs. No escaped Unicode symbols were found in Rust source.",
     "Use the user's Fugue Gaussian Mixture preset in constants.rs as the spacing reference. Compact layouts and fit on screen."
   ],
   "pins": {
@@ -52,7 +54,7 @@
     "programming_fault": "THREE component model; means~Normal([40,50,70],0.5), proportions~Dirichlet(ones(3)); only intended fault is poor mean priors. Reference broadening SD to10 moves isolated mean28.81 ->19.83.",
     "programming_question": "P(new crate <30kg); is20% small-load conveyor capacity sufficient?",
     "engine_data": "task_3/data/parcel_weights.csv:320 parcels, FOUR groups at2/4.5/7/8.8kg, SD0.6, sizes80/75/90/75; seed3902. Last center was recently moved9 ->8.8.",
-    "engine_fault": "Starting model has THREE components. Current mean prior centers2/4.5/7.9, SD2.5; raw mixing weights Gamma(1,1), Collect+Normalize, Categorical bundle and Multiplex mean selector; observed weight_kg in plate and new_weight prediction outside.",
+    "engine_fault": "Starting model has THREE components. Current mean prior centers2/4.5/7.0 (mu3 corrected at user request), SD2.5; raw mixing weights Gamma(1,1), Collect+Normalize, Categorical bundle and Multiplex mean selector; observed weight_kg in plate. The new_type/new_weight prediction branch, including its Multiplex node, has been removed from both starting and reference models. Handouts and facilitator notes match.",
     "engine_question": "P(new parcel >8kg); is20% heavy-parcel lane capacity sufficient?",
     "latest_change": "Notebook model AND dataset were changed to3 groups so it does not give away the4-group answer in visualizer."
   },
@@ -60,13 +62,15 @@
     "nodes/operation.rs: menu label Sigmoid, internal InverseLogit unchanged.",
     "sidebar/task_access.rs: PINs and dataset restrictions.",
     "graph/study_mixtures.rs: compact debugging graph, 3-component starting /4-component reference.",
+    "nodes/interaction.rs and nodes/editing.rs: links into a full Collect vector now append and fill an element automatically; existing empty slots are reused. Integration tests cover growth, duplicate prevention, undo/redo, and fixed-arity node rejection.",
+    "ui/editor.rs, ui/editor/toolbar.rs, and ui/editor/icons.rs: restored the pencil icon in analysis mode and removed the unused magnifier asset/action. All21 editor tests passed with the updated icon assertion.",
     "graph/load_preset.rs: task loading; presets auto-frame via shared camera-fit helper.",
     "graph/discrete_presets.rs: bundled datasets.",
     "ui/editor/navigation.rs and ui/editor.rs: shared fit helper export."
   ],
   "reference_document": "/Users/tobinbohley/School/surp/irb/Interview_Script.docx: reference only, unchanged. Think aloud; construction and analysis are study outcomes.",
   "validation": [
-    "Latest engine full test run:192 passed,1 ignored before small9->8.8 data tweak.",
+    "Latest engine full test run:194 passed,1 ignored. All3 Task3 tests passed again after changing mu3’s prior center to7.0. Native and WASM builds succeeded after changing the vector remove-button label to ASCII x.",
     "Latest notebook: both faulty and repaired THREE-component models ran successfully;3-column parameter arrays checked.",
     "A native linker issue earlier was fixed with cargo clean --package bayesian-visualizer and rebuilding; tests alone previously missed it.",
     "Native app must restart to use updated embedded datasets."

@@ -39,7 +39,7 @@
 <p><code>x</code> is the supplied temperature predictor; <code>intercept</code> and <code>slope</code> are shared unknown coefficients; <code>probability</code> is the probability that a component fails; and <code>failed</code> is its recorded 0-or-1 outcome. Use the <strong>Sigmoid</strong> operation in the engine. Component outcomes are independent conditional on the coefficients and supplied temperatures.</p>
 <p>Use independent, bell-shaped priors:</p>
 <ul><li><strong>Intercept:</strong> centered at 0, with standard deviation 1.5. This is the failure score, or log-odds, at 70 °C.</li><li><strong>Slope:</strong> centered at 0, with standard deviation 1.5 per ten-degree increase in temperature. A positive slope corresponds to increasing failure probability; it is not a constant percentage-point change.</li></ul>
-<p>Fit the model using seed <strong>42</strong>, <strong>1000</strong> warmup rounds, and <strong>5000</strong> retained samples.</p>
+<p>Fit the model using seed <strong>42</strong>, <strong>3000</strong> warmup rounds, and <strong>10000</strong> retained samples.</p>
 <h2>Analyze the results</h2>
 <p>Use your model to answer these two questions and support your answers with evidence.</p>
 <ol><li><strong>Relationship:</strong> What does the model suggest about how operating temperature relates to inspection failure? Report a <strong>95% credible interval for the slope</strong>, interpret its units, and explain what it tells you about the relationship.</li>

@@ -79,7 +79,7 @@ impl DistributionKind {
     }
     pub fn valid_parameter(self, index: usize, ty: ValueType) -> bool {
         match (self, index) {
-            (Self::Binomial, 0) => ty == ValueType::INTEGER,
+            (Self::Binomial, 0) => matches!(ty, ValueType::Scalar(_)),
             (Self::Categorical, 0) => matches!(
                 ty,
                 ValueType::Vector {
@@ -125,9 +125,9 @@ impl DistributionKind {
             .map_err(|e| e.to_string());
         }
         if let Self::Binomial = self {
-            let Value::Integer(n) = values[0] else {
-                return Err("Binomial trials must be an integer scalar".into());
-            };
+            let n = values[0]
+                .integer_scalar()
+                .map_err(|error| format!("Binomial trials: {error}"))?;
             if !(0..=1_000_000).contains(&n) {
                 return Err("Binomial trials must be in 0..=1000000".to_string());
             }

@@ -69,7 +69,6 @@ struct ModeTooltip;
 #[derive(Resource)]
 struct ModeIcons {
     pencil: Handle<Image>,
-    analysis: Handle<Image>,
 }
 /// Interaction mode is independent of whether retained inference results exist.
 /// Editing permits graph manipulation; Analysis permits inspection and navigation.
@@ -125,7 +124,6 @@ struct LinkCursors {
 enum Action {
     Grip,
     Edit,
-    Analyze,
     Tool(Tool),
     NodeType,
     Undo,

@@ -237,7 +237,7 @@ fn collect_sidebar_adds_reorders_links_and_removes_elements() {
     let mut items = app.world_mut().query::<(Entity, &ParamMenuItem)>();
     let item = items
         .iter(app.world())
-        .find(|(_, item)| item.entity == constants[0])
+        .find(|(_, item)| item.entity == Some(constants[0]))
         .unwrap()
         .0;
     pointer(
@@ -454,4 +454,95 @@ fn dragged_card_follows_pointer_while_neighbors_slide_without_changing_the_model
     app.update();
     assert_eq!(sources(&mut app), vec![2, 1, 3]);
     assert!(!app.world().contains_resource::<CollectDrag>());
+}
+
+#[test]
+fn removing_a_parameter_keeps_its_link_and_compilation_requires_reassignment() {
+    let (mut app, collect, constants) = test_app();
+    app.world_mut().trigger(OpenParamLinkMenu {
+        pos: Vec2::ZERO,
+        param_num: 0,
+    });
+    app.world_mut().flush();
+    let item = app
+        .world_mut()
+        .query::<(Entity, &ParamMenuItem)>()
+        .iter(app.world())
+        .find(|(_, item)| item.entity.is_none())
+        .unwrap()
+        .0;
+    pointer(
+        &mut app,
+        item,
+        Press {
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0., None, None),
+            count: 1,
+        },
+    );
+    app.update();
+    assert_eq!(
+        app.world().get::<ComputeNode>(collect).unwrap().params[0].1,
+        None
+    );
+    assert_eq!(
+        app.world_mut()
+            .query::<&GraphLink>()
+            .iter(app.world())
+            .count(),
+        3
+    );
+    compile(&mut app);
+    assert!(!app.world().contains_resource::<GraphIRResource>());
+    assert!(
+        app.world()
+            .resource::<Errors>()
+            .0
+            .iter()
+            .any(|error| error.contains("Unused link from node 1 to node 4"))
+    );
+    app.world_mut()
+        .commands()
+        .queue(pending_edit::SidebarEdit::Parameter(
+            collect,
+            0,
+            Some(constants[0]),
+        ));
+    app.world_mut().flush();
+    compile(&mut app);
+    assert!(app.world().contains_resource::<GraphIRResource>());
+}
+
+#[test]
+fn full_nodes_allow_unused_links_until_compilation() {
+    let (mut app, collect, _) = test_app();
+    let extra = app
+        .world_mut()
+        .spawn((
+            GraphNode(5),
+            ScalarNode {
+                val: 5.,
+                name: None,
+            },
+        ))
+        .id();
+    let link = app
+        .world_mut()
+        .spawn(GraphLink {
+            from: extra,
+            to: Some(collect),
+        })
+        .id();
+    compile(&mut app);
+    assert!(!app.world().contains_resource::<GraphIRResource>());
+    assert!(
+        app.world()
+            .resource::<Errors>()
+            .0
+            .iter()
+            .any(|error| error.contains("Unused link from node 5 to node 4"))
+    );
+    app.world_mut().despawn(link);
+    compile(&mut app);
+    assert!(app.world().contains_resource::<GraphIRResource>());
 }

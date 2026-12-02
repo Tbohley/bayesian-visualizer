@@ -113,8 +113,9 @@ pub(super) fn check_types(
                 }
                 if *operation == crate::nodes::Operation::Index && inputs.len() == 2 {
                     if let ValueType::Vector { length, .. } = inputs[0] {
-                        if let Some(Value::Integer(index)) = constants.get(&params[1].from_node) {
-                            if *index < 0 || *index as usize >= length {
+                        if let Some(index) = constants.get(&params[1].from_node) {
+                            let index = index.integer_scalar().map_err(at)?;
+                            if usize::try_from(index).map_or(true, |index| index >= length) {
                                 return Err(at("vector index is out of range".into()));
                             }
                         }
@@ -269,8 +270,9 @@ pub(super) fn check_types(
                         }
                     }
                     if dist_type == "Binomial" {
-                        if let Some(Value::Integer(n)) = constants.get(&params[0].from_node) {
-                            if raw > *n as f64 {
+                        if let Some(n) = constants.get(&params[0].from_node) {
+                            let n = n.integer_scalar().map_err(at)?;
+                            if raw > n as f64 {
                                 return Err(at(format!(
                                     "plate {owner} row {row}: count exceeds trials"
                                 )));

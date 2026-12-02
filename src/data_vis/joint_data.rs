@@ -1257,9 +1257,10 @@ mod tests {
         let summary = app
             .world()
             .resource::<super::super::selection_stats::SelectionSummary>();
-        assert_eq!(summary.0[0].1.count, 1.);
-        assert_eq!(summary.0[0].1.mean, 0.);
-        assert_eq!(summary.0[1].1.mean, 1.);
+        assert_eq!(summary.moments[0].1.count, 1.);
+        assert_eq!(summary.moments[0].1.mean, 0.);
+        assert_eq!(summary.moments[1].1.mean, 1.);
+        assert_eq!(summary.total_count, 3.);
         let mut overlays = app.world_mut().query::<(&Name, &Node)>();
         assert_eq!(
             overlays

@@ -105,7 +105,7 @@ pub(super) fn build_input_actions(
                 },
                 BackgroundColor(Color::srgb(0.35, 0.35, 0.35)),
                 children![(
-                    Text::new("×"),
+                    Text::new("x"),
                     TextFont {
                         font_size: FontSize::Px(18.),
                         ..text_font()

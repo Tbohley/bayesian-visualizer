@@ -24,10 +24,9 @@ impl Operation {
         }
         if *self == Self::Index {
             return match inputs {
-                [
-                    ValueType::Vector { element, length },
-                    ValueType::Scalar(ScalarType::Integer),
-                ] if *length > 0 => Ok(ValueType::Scalar(*element)),
+                [ValueType::Vector { element, length }, ValueType::Scalar(_)] if *length > 0 => {
+                    Ok(ValueType::Scalar(*element))
+                }
                 _ => Err("Get element requires a vector and an integer scalar index".into()),
             };
         }
@@ -154,15 +153,15 @@ impl Operation {
                     .ok_or_else(|| "Multiplex class is out of range".to_string())?
             }
             Self::Index => {
-                let Value::Integer(index) = inputs[1] else {
-                    unreachable!()
-                };
+                let index = inputs[1].integer_scalar()?;
                 if index < 0 {
                     return Err("vector index must be nonnegative".into());
                 }
+                let index = usize::try_from(index)
+                    .map_err(|_| "vector index is out of range".to_string())?;
                 match &inputs[0] {
-                    Value::RealVector(v) => v.get(index as usize).copied().map(Value::Real),
-                    Value::IntegerVector(v) => v.get(index as usize).copied().map(Value::Integer),
+                    Value::RealVector(v) => v.get(index).copied().map(Value::Real),
+                    Value::IntegerVector(v) => v.get(index).copied().map(Value::Integer),
                     _ => unreachable!(),
                 }
                 .ok_or_else(|| "vector index is out of range".to_string())?
