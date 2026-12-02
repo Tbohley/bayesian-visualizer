@@ -293,9 +293,10 @@ fn logistic_construction_reference_model_fits_the_task_data() {
     let mut preset = logistic_construction_preset();
     preset.nodes.extend([
         scalar(2, [-400., 350.], 0.),
-        scalar(3, [-200., 350.], 1.5),
+        scalar(3, [-200., 350.], 10.),
+        scalar(15, [-100., 350.], 0.15),
         random(4, [-350., 220.], "intercept", "Normal", vec![2, 3]),
-        random(5, [-100., 220.], "slope", "Normal", vec![2, 3]),
+        random(5, [-100., 220.], "slope", "Normal", vec![2, 15]),
         PresetNode::Integer {
             id: 6,
             position: [500., 300.],

@@ -241,10 +241,10 @@ fn construction_pin_loads_data_and_predictor_without_a_completed_model() {
     assert_eq!(plate.data.n, 60);
     assert_eq!(plate.mapping.len(), 1);
     let (&predictor, column) = plate.mapping.iter().next().unwrap();
-    assert_eq!(column, "x");
+    assert_eq!(column, "temperature_c");
     assert_eq!(
         world.get::<ScalarNode>(predictor).unwrap().name.as_deref(),
-        Some("x")
+        Some("temp")
     );
     assert!(
         plate.data.data["failed"]

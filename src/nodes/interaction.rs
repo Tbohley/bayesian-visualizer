@@ -120,9 +120,10 @@ pub fn on_node_click(
         Res<crate::ui::editor::Editor>,
         Option<Res<crate::ui::editor::EditorMode>>,
         Option<Res<crate::bevy_to_fugue::GraphIRResource>>,
+        Query<&Plate, Without<PlateDraft>>,
     ),
 ) {
-    let (editor, mode, graph) = view_state;
+    let (editor, mode, graph, plates) = view_state;
     let (mut unfinished_link, graph_links) = links;
     if event.button != bevy::picking::pointer::PointerButton::Primary
         || input.pressed(KeyCode::Space)
@@ -297,7 +298,24 @@ pub fn on_node_click(
             commands.trigger(ReloadSidebar);
 
             if let Ok(node) = node_ids.get(event.event_target()) {
-                if let Some(results) = inference_results.as_ref()
+                let observed = plates.iter().any(|plate| {
+                    plate
+                        .mapping
+                        .get(&event.event_target())
+                        .is_some_and(|column| {
+                            column != "unobserved" && plate.data.data.contains_key(column)
+                        })
+                });
+                if observed
+                    && (random_nodes.contains(event.event_target())
+                        || scalar_nodes.contains(event.event_target()))
+                {
+                    commands.trigger(OpenHistogramPanel {
+                        subject: crate::data_vis::HistogramSubject::ObservedData(node.0),
+                        clear_toasts: true,
+                    });
+                } else if !editing
+                    && let Some(results) = inference_results.as_ref()
                     && random_nodes.contains(event.event_target())
                 {
                     let subject = if results.0.node_extents.contains_key(&node.0) {

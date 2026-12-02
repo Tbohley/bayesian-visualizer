@@ -194,7 +194,7 @@ fn logistic_construction_preset() -> GraphPreset {
             id: 1,
             position: [-80., 40.],
             value: 0.,
-            name: Some("x"),
+            name: Some("temp"),
         }],
         plates: vec![PresetPlate {
             id: 100,
@@ -205,7 +205,7 @@ fn logistic_construction_preset() -> GraphPreset {
             dataset_id: "component_failures.csv",
             mapping: vec![PresetMapping {
                 node: 1,
-                column: "x",
+                column: "temperature_c",
             }],
         }],
     }

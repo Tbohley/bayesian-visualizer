@@ -1557,3 +1557,79 @@ fn mode_button_keeps_pencil_in_analysis_and_shows_its_next_action_beside_the_cur
             .any(|name| name.as_str() == "canvas_mode_label")
     );
 }
+
+#[test]
+fn editing_observed_nodes_opens_live_data_histograms_without_inference() {
+    use crate::data_vis::{
+        HistogramBinCount, HistogramSubject, HistogramView, close_histogram_panel,
+        open_histogram_panel,
+    };
+    use bevy::picking::{backend::HitData, pointer::PointerButton};
+    use std::collections::HashMap;
+    let mut app = test_app();
+    app.init_resource::<HistogramBinCount>()
+        .add_observer(open_histogram_panel)
+        .add_observer(close_histogram_panel);
+    let mut nodes = Vec::new();
+    for id in 1..=4 {
+        let mut node = app
+            .world_mut()
+            .spawn((GraphNode(id), Transform::from_xyz(id as f32 * 60., 0., 1.)));
+        if id % 2 == 1 {
+            node.insert(ScalarNode {
+                val: 0.,
+                name: None,
+            });
+        } else {
+            node.insert(RandomNode {
+                name: None,
+                dist_type: "Normal".into(),
+                params: compute_params(&Operation::Add),
+            });
+        }
+        nodes.push(node.observe(crate::nodes::on_node_click).id());
+    }
+    app.world_mut().spawn((
+        GraphNode(10),
+        Plate {
+            origin: Vec2::ZERO,
+            bounds: PlateBounds {
+                min: Vec2::splat(-500.),
+                max: Vec2::splat(500.),
+            },
+            data: Dataset {
+                name: "test".into(),
+                n: 3,
+                data: HashMap::from([("value".into(), vec![1., 2., 3.])]),
+            },
+            mapping: HashMap::from([(nodes[0], "value".into()), (nodes[1], "value".into())]),
+        },
+    ));
+    for (index, &node) in nodes.iter().enumerate() {
+        pointer(
+            &mut app,
+            node,
+            Vec2::new(700., 300.),
+            Click {
+                button: PointerButton::Primary,
+                hit: HitData::new(Entity::PLACEHOLDER, 0., None, None),
+                duration: std::time::Duration::from_millis(50),
+                count: 1,
+            },
+        );
+        let mut views = app.world_mut().query::<&HistogramView>();
+        if index < 2 {
+            assert_eq!(
+                views.single(app.world()).unwrap().subject,
+                HistogramSubject::ObservedData(index as u32 + 1)
+            );
+        } else {
+            assert_eq!(views.iter(app.world()).count(), 0);
+        }
+        assert!(
+            !app.world()
+                .contains_resource::<crate::bevy_to_fugue::InferenceResultResource>()
+        );
+        assert_eq!(*app.world().resource::<EditorMode>(), EditorMode::Editing);
+    }
+}
