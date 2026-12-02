@@ -477,7 +477,7 @@ fn shift_temporarily_links_and_release_restores_selection_and_cursor() {
 }
 
 #[test]
-fn vector_links_reuse_empty_slots_then_stay_unassigned_and_undo_as_one_edit() {
+fn vector_links_reuse_empty_slots_then_grow_and_undo_as_one_edit() {
     use bevy::picking::{backend::HitData, pointer::PointerButton};
     let mut app = test_app();
     app.add_observer(crate::nodes::autofill_next_param);
@@ -521,19 +521,15 @@ fn vector_links_reuse_empty_slots_then_stay_unassigned_and_undo_as_one_edit() {
         pointer(&mut app, target, Vec2::new(800., 400.), click());
         app.update();
         let params = &app.world().get::<ComputeNode>(target).unwrap().params;
-        assert_eq!(params.len(), 2);
-        if index < 2 {
-            assert_eq!(params[index].1, Some(source));
-        } else {
-            assert!(params.iter().all(|param| param.1 != Some(source)));
-        }
+        assert_eq!(params.len(), 2.max(index + 1));
+        assert_eq!(params[index].1, Some(source));
     }
     // Reconnecting an existing source must not create a duplicate element.
     pointer(&mut app, sources[2], Vec2::new(700., 300.), click());
     pointer(&mut app, target, Vec2::new(800., 400.), click());
     assert_eq!(
         app.world().get::<ComputeNode>(target).unwrap().params.len(),
-        2
+        3
     );
     let unfinished = app
         .world_mut()
@@ -568,13 +564,13 @@ fn vector_links_reuse_empty_slots_then_stay_unassigned_and_undo_as_one_edit() {
         .find(|(id, _)| id.0 == 4)
         .unwrap()
         .1;
-    assert_eq!(restored.params.len(), 2);
+    assert_eq!(restored.params.len(), 3);
     let ids = restored
         .params
         .iter()
         .map(|param| app.world().get::<GraphNode>(param.1.unwrap()).unwrap().0)
         .collect::<Vec<_>>();
-    assert_eq!(ids, vec![1, 2]);
+    assert_eq!(ids, vec![1, 2, 3]);
     assert_eq!(links.iter(app.world()).count(), 3);
 }
 

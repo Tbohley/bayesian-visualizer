@@ -41,8 +41,11 @@
 <ul><li><strong>Intercept:</strong> centered at 0, with standard deviation 10. This is the failure score, or log-odds, at 0 °C.</li><li><strong>Slope:</strong> centered at 0, with standard deviation 0.15 per 1 °C increase in temperature. A positive slope corresponds to increasing failure probability; it is not a constant percentage-point change.</li></ul>
 <p>Fit the model using seed <strong>42</strong>, <strong>3000</strong> warmup rounds, and <strong>10000</strong> retained samples.</p>
 <h2>Analyze the results</h2>
-<ol><li><strong>Coefficient estimates:</strong> Summarize the posterior means and 95% credible intervals for the intercept and slope. Interpret the coefficients in the units of the data.</li><li><strong>Extrapolation:</strong> Using the posterior mean intercept and slope from your fitted model, estimate the failure probability at <strong>100 °C</strong>, outside the observed range of approximately <strong>50–90 °C</strong>. Use <code>sigmoid(mean_intercept + mean_slope * 100)</code>. Discuss why this extrapolation may be less reliable than an estimate within the observed range.</li></ol>
-<p>Use the posterior mean coefficients for question 2; you do not need to add nodes, change the model, or rerun inference. Write a brief summary with supporting evidence from your model.</p>
+<ol>
+<li><strong>Coefficient estimates:</strong> Describe in natural language what your beliefs are about the relationships in the data after investigating the posterior distributions. How certain are you about these relationships?</li>
+<li><strong>Inspection:</strong> Manufacturing engineers state that the relationship between temperature and failure rate is considered significant if the slope is above <strong>0.01</strong>. Based on the data, what is your confidence level that the slope meets that threshold?</li>
+</ol>
+<p>Write a brief summary with supporting evidence from your model.</p>
 <details><summary><strong>Reference</strong></summary>
 <ul><li><strong>Normal:</strong> a bell-shaped distribution with mean and std_dev parameters.</li><li><strong>Sigmoid:</strong> maps a real score to a probability between 0 and 1; its canvas symbol is <code>sigm</code>.</li><li><strong>Binomial:</strong> takes trials and probability inputs. Use an Integer constant for trials.</li><li><strong>Links and parameters:</strong> connect a source before selecting it in a parameter dropdown. One incoming source can be used in multiple slots.</li><li><strong>Data:</strong> map an enclosed node to a column through the plate sidebar or Observe from data? control.</li></ul>
 </details>

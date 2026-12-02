@@ -7,10 +7,11 @@
     "instruction_copies": "Published copies are web/study/visualizer-tutorial.html, logistic-regression.html, and mixture-debugging.html. Keep them synchronized when editing original user_study HTML files. Each has its required PIN at the top and navigation back to the hub.",
     "notebooks": {
       "tutorial": "https://drive.google.com/file/d/1tDWqa8eD9OoJ9g7BsCjQcQwuIwQ7QYty/view?usp=sharing",
-      "construction": "https://drive.google.com/file/d/1iGwEXTNQRWj297pbOJPg4ZW71O-AY9iS/view?usp=share_link",
-      "debugging": "https://drive.google.com/file/d/1FVEBGq-PBa_MYfax990Bdy7OkoYugMCj/view?usp=share_link"
+      "construction": "https://colab.research.google.com/drive/1nt2HHkRgA5gaXLaa2hrxXO3DLRnHRxvZ?usp=sharing",
+      "debugging": "https://drive.google.com/file/d/1FVEBGq-PBa_MYfax990Bdy7OkoYugMCj/view?usp=sharing"
     },
-    "validation": "Checked hub and instruction layouts at 1280, 390, and 320px; local links, embedded charts, top PINs, and actual build static copies verified. Changes are local and have not been deployed."
+    "validation": "Checked hub and instruction layouts at 1280, 390, and 320px; local links, embedded charts, top PINs, and actual build static copies verified. Changes are local and have not been deployed.",
+    "notebook_link_update": "User supplied updated construction (Colab) and mixture (Drive) links; study hub and local preview now use them. Remote notebook contents have not been compared to local copies."
   },
   "style": [
     "Keep task materials compact. No time estimates.",
@@ -41,10 +42,14 @@
     "linear": "Raw light_hours in x, with no centering/scaling. Normal(intercept+slope*x,2); priors intercept Normal(0,10), slope Normal(0,3) per hour. Prepared x column removed from embedded/external CSV.",
     "logistic": "Raw temperature_c in degrees Celsius, named temp in the graph. probability=sigmoid(intercept+slope*temp); failed~Binomial(1,probability). Independent priors intercept Normal(0,10), slope Normal(0,0.15) per degree. Prepared x column removed from both component_failures CSV copies.",
     "questions": [
-      "Summarize posterior means and95% credible intervals for intercept and slope; interpret units.",
-      "Programming: use posterior mean coefficients to predict growth at12 hours/day (observed2.25–9.91). Engine: use sigmoid(mean_intercept+mean_slope*100) to estimate failure probability at100 C (observed~50–90). Discuss extrapolation limits. No analysis-related model edits or inference reruns."
+      "Programming: posterior coefficient means/95% credible intervals, then posterior-mean growth prediction at12 hours/day and extrapolation limitations.",
+      "Visualizer: use engine_questions; no extrapolation or batch-prediction question."
     ],
-    "scaffolding": "Only setup, scatter plot in notebook, blank model, inference runner and blank analysis; no computed summaries or prediction helpers."
+    "scaffolding": "Only setup, scatter plot in notebook, blank model, inference runner and blank analysis; no computed summaries or prediction helpers.",
+    "engine_questions": [
+      "Describe beliefs about relationships in the data after investigating posterior distributions and how certain those beliefs are.",
+      "Manufacturing engineers define significance as slope above0.01. Ask for confidence that slope meets that threshold, based on the data. User-supplied wording replaces the visualizer extrapolation question only."
+    ]
   },
   "debugging": {
     "programming": "notebooks/mixture_debugging.ipynb",
@@ -59,19 +64,21 @@
     "latest_change": "Notebook model AND dataset were changed to3 groups so it does not give away the4-group answer in visualizer."
   },
   "code_changes": [
+    "ui/editor/input.rs: show the system Crosshair cursor over HistogramPlot surfaces and their children in either editor mode, using mouse HoverMap hits so covering menus retain their usual cursor. Restores existing tool/pan cursor behavior when leaving the histogram.",
     "nodes/operation.rs: menu label Sigmoid, internal InverseLogit unchanged.",
     "sidebar/task_access.rs: PINs and dataset restrictions.",
     "graph/study_mixtures.rs: compact debugging graph, 3-component starting /4-component reference.",
-    "nodes/interaction.rs and nodes/editing.rs: links into a full Collect vector now append and fill an element automatically; existing empty slots are reused. Integration tests cover growth, duplicate prevention, undo/redo, and fixed-arity node rejection.",
+    "nodes/editing.rs: full Collect (vec) nodes append and populate a new element on a new link; existing empty elements are filled first. Other full nodes keep accepting unused links without replacing their assigned inputs. Tests cover vector growth, duplicate prevention, compilation, undo/redo and unchanged fixed-arity behavior.",
     "ui/editor.rs, ui/editor/toolbar.rs, and ui/editor/icons.rs: restored the pencil icon in analysis mode and removed the unused magnifier asset/action. All21 editor tests passed with the updated icon assertion.",
     "graph/load_preset.rs: task loading; presets auto-frame via shared camera-fit helper.",
     "graph/discrete_presets.rs: bundled datasets.",
     "ui/editor/navigation.rs and ui/editor.rs: shared fit helper export.",
-    "nodes/interaction.rs: clicking observed random nodes or constants opens live ObservedData histograms in edit mode without compilation/inference; unobserved posterior histograms require analysis mode."
+    "nodes/interaction.rs: clicking observed random nodes or constants opens live ObservedData histograms in edit mode without compilation/inference; unobserved posterior histograms require analysis mode.",
+    "sidebar/scalar_menu.rs: valid scalar/integer value edits commit on outside pointer press before sidebar replacement, and on FocusLost for Tab. Fields retain the original node and submitted text to avoid duplicate submissions; Enter remains supported. New edits preserve validation, labels and undo."
   ],
   "reference_document": "/Users/tobinbohley/School/surp/irb/Interview_Script.docx: reference only, unchanged. Think aloud; construction and analysis are study outcomes.",
   "validation": [
-    "Latest full suite:201 passed,1 ignored, including live observed-node/constant histogram clicks before inference and raw-temperature construction inference.",
+    "Latest full suite:203 passed,1 ignored, including click-away saving on the original constant after node switching, undo, focus-loss saves, and invalid real/integer rejection.",
     "Latest notebook: both faulty and repaired THREE-component models ran successfully;3-column parameter arrays checked.",
     "A native linker issue earlier was fixed with cargo clean --package bayesian-visualizer and rebuilding; tests alone previously missed it.",
     "Native app must restart to use updated embedded datasets.",

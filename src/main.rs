@@ -124,6 +124,8 @@ fn main() {
         .add_observer(autofill_next_param)
         .add_observer(set_node_name)
         .add_observer(sidebar::scalar_menu::toggle_scalar_type)
+        .add_observer(sidebar::scalar_menu::commit_scalar_value)
+        .add_observer(sidebar::scalar_menu::commit_scalar_on_click_away)
         .add_observer(sidebar::vector_menu::apply_vector_values)
         .add_observer(toggle_reduced_view)
         .add_observer(throw_err)

@@ -1,5 +1,21 @@
 use super::*;
-use bevy::{input_focus::InputFocus, prelude::*, text::EditableText};
+use bevy::{
+    input_focus::{FocusLost, InputFocus},
+    prelude::*,
+    text::EditableText,
+};
+
+#[derive(Component)]
+pub(crate) struct ScalarValueTarget {
+    node: Entity,
+    submitted: String,
+}
+
+#[derive(Event)]
+pub(crate) struct CommitScalarValue {
+    node: Entity,
+    text: String,
+}
 
 impl SidebarContent for ScalarNode {
     fn build(
@@ -13,7 +29,7 @@ impl SidebarContent for ScalarNode {
             Option<&VectorNode>,
         )>,
         _finished_links: Query<(Entity, &mut GraphLink), Without<UnfinishedLink>>,
-        _node: Entity,
+        node: Entity,
         observed: bool,
         _observed_columns: &std::collections::HashMap<Entity, String>,
     ) {
@@ -54,28 +70,135 @@ impl SidebarContent for ScalarNode {
                 Name::new("value_textbox"),
             ));
         } else {
-            commands.entity(value_box).with_child((
-                ScalarValueTextbox,
-                Node {
-                    width: px(120.),
-                    min_height: px(25.),
-                    border: px(2).all(),
-                    padding: px(4).all(),
-                    ..default()
-                },
-                BorderColor::from(Color::from(SLATE_300)),
-                BackgroundColor(dropdown::FIELD_SURFACE),
-                EditableText::new(self.val.to_string()),
-                text_font(),
-                TextLayout::no_wrap(),
-                TextCursorStyle::default(),
-                TabIndex(1),
-                Name::new(format!("value_textbox")),
-            ));
+            let field = commands
+                .spawn((
+                    ScalarValueTextbox,
+                    ScalarValueTarget {
+                        node,
+                        submitted: self.val.to_string(),
+                    },
+                    Node {
+                        width: px(120.),
+                        min_height: px(25.),
+                        border: px(2).all(),
+                        padding: px(4).all(),
+                        ..default()
+                    },
+                    BorderColor::from(Color::from(SLATE_300)),
+                    BackgroundColor(dropdown::FIELD_SURFACE),
+                    EditableText::new(self.val.to_string()),
+                    text_font(),
+                    TextLayout::no_wrap(),
+                    TextCursorStyle::default(),
+                    TabIndex(1),
+                    Name::new(format!("value_textbox")),
+                ))
+                .observe(commit_scalar_on_focus_lost)
+                .id();
+            commands.entity(value_box).add_child(field);
         }
 
         commands.entity(sidebar_entity).with_child(divider());
     }
+}
+
+// Press happens before Click can select another node and rebuild its sidebar.
+pub(crate) fn commit_scalar_on_click_away(
+    event: On<Pointer<Press>>,
+    mut fields: Query<(Entity, &EditableText, &mut ScalarValueTarget)>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    if event.event_target() != event.original_event_target() {
+        return;
+    }
+    let clicked = event.original_event_target();
+    for (field, text, mut target) in &mut fields {
+        if clicked != field
+            && !parents
+                .iter_ancestors(clicked)
+                .any(|parent| parent == field)
+        {
+            if target.submitted != text.value().to_string() {
+                target.submitted = text.value().to_string();
+                commands.trigger(CommitScalarValue {
+                    node: target.node,
+                    text: target.submitted.clone(),
+                });
+            }
+        }
+    }
+}
+
+fn commit_scalar_on_focus_lost(
+    event: On<FocusLost>,
+    mut fields: Query<(&EditableText, &mut ScalarValueTarget)>,
+    mut commands: Commands,
+) {
+    if let Ok((text, mut target)) = fields.get_mut(event.entity) {
+        if target.submitted != text.value().to_string() {
+            target.submitted = text.value().to_string();
+            commands.trigger(CommitScalarValue {
+                node: target.node,
+                text: target.submitted.clone(),
+            });
+        }
+    }
+}
+
+fn parse_scalar_value(text: &str, integer: bool) -> Option<f64> {
+    if integer {
+        text.trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|value| value.unsigned_abs() <= 9_007_199_254_740_991)
+            .map(|value| value as f64)
+    } else {
+        text.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+    }
+}
+
+pub(crate) fn commit_scalar_value(
+    event: On<CommitScalarValue>,
+    mut nodes: Query<(&mut ScalarNode, Has<IntegerScalar>)>,
+    labels: Query<(Entity, &NodeLabel, &ChildOf)>,
+    mut commands: Commands,
+    results: Option<Res<crate::bevy_to_fugue::InferenceResultResource>>,
+) {
+    let Ok((mut node, integer)) = nodes.get_mut(event.node) else {
+        return;
+    };
+    let Some(value) = parse_scalar_value(&event.text, integer) else {
+        commands.trigger(crate::ui::ErrorToast {
+            text: if integer {
+                "Enter a whole integer in +/-9007199254740991."
+            } else {
+                "Enter a finite real number."
+            }
+            .into(),
+            color: ERR_COLOR,
+        });
+        return;
+    };
+    if node.val == value {
+        return;
+    }
+    let pending = super::pending_edit::SidebarEdit::Scalar(event.node, value);
+    if global::graph_change_requires_confirmation(
+        &mut commands,
+        results.as_deref(),
+        None,
+        move |world| pending.apply(world),
+    ) {
+        return;
+    }
+    node.val = value;
+    let label = node.name.clone().unwrap_or_else(|| format!("{value:.1}"));
+    replace_scalar_label(&mut commands, event.node, label, &labels);
+    // Retain the field and the next control's focus when committing on blur.
 }
 
 // Submit the new param when Enter is pressed
@@ -83,7 +206,7 @@ pub fn on_enter_clicked(
     input_focus: Res<InputFocus>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mut scalar_textboxes: Query<
-        (&mut EditableText, &Name),
+        (&mut EditableText, &Name, Option<&mut ScalarValueTarget>),
         (
             With<ScalarValueTextbox>,
             Without<NodeNameTextbox>,
@@ -137,22 +260,18 @@ pub fn on_enter_clicked(
     }
 
     // Scalar-node value behavior
-    if let Ok((text_input, _name)) = scalar_textboxes.get_mut(focused_entity) {
+    if let Ok((text_input, _name, target)) = scalar_textboxes.get_mut(focused_entity) {
+        if let Some(mut target) = target {
+            target.submitted = text_input.value().to_string();
+        }
         let Some(single) = selected_scalar else {
             return;
         };
         let (scalar_entity, mut scalar_node, _selected) = single.into_inner();
-        let num = if integer_scalars.contains(scalar_entity) {
-            text_input
-                .value()
-                .to_string()
-                .parse::<i64>()
-                .ok()
-                .filter(|value| value.unsigned_abs() <= 9_007_199_254_740_991)
-                .map(|value| value as f64)
-        } else {
-            text_input.value().to_string().parse::<f64>().ok()
-        };
+        let num = parse_scalar_value(
+            &text_input.value().to_string(),
+            integer_scalars.contains(scalar_entity),
+        );
         match num {
             Some(f)
                 if f.is_finite()

@@ -514,8 +514,9 @@ fn removing_a_parameter_keeps_its_link_and_compilation_requires_reassignment() {
 }
 
 #[test]
-fn full_nodes_allow_unused_links_until_compilation() {
+fn full_collect_vectors_append_autofilled_links_and_compile() {
     let (mut app, collect, _) = test_app();
+    app.add_observer(crate::nodes::autofill_next_param);
     let extra = app
         .world_mut()
         .spawn((
@@ -526,23 +527,19 @@ fn full_nodes_allow_unused_links_until_compilation() {
             },
         ))
         .id();
-    let link = app
+    let _link = app
         .world_mut()
         .spawn(GraphLink {
             from: extra,
             to: Some(collect),
         })
         .id();
-    compile(&mut app);
-    assert!(!app.world().contains_resource::<GraphIRResource>());
-    assert!(
-        app.world()
-            .resource::<Errors>()
-            .0
-            .iter()
-            .any(|error| error.contains("Unused link from node 5 to node 4"))
-    );
-    app.world_mut().despawn(link);
+    app.world_mut().trigger(AutofillNextParam {
+        node: collect,
+        linked_node: extra,
+    });
+    app.world_mut().flush();
     compile(&mut app);
     assert!(app.world().contains_resource::<GraphIRResource>());
+    assert_eq!(output(&app), Value::RealVector(vec![1., 2., 3., 5.].into()));
 }

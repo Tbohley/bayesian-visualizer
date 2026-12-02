@@ -12,10 +12,11 @@ pub fn autofill_next_param(
     mut random_nodes: Query<&mut RandomNode>,
     mut compute_nodes: Query<&mut ComputeNode>,
 ) {
-    let params = if let Ok(node) = random_nodes.get_mut(event.node) {
-        &mut node.into_inner().params
+    let (params, can_grow) = if let Ok(node) = random_nodes.get_mut(event.node) {
+        (&mut node.into_inner().params, false)
     } else if let Ok(node) = compute_nodes.get_mut(event.node) {
-        &mut node.into_inner().params
+        let node = node.into_inner();
+        (&mut node.params, node.operation == Operation::Collect)
     } else {
         return;
     };
@@ -23,6 +24,12 @@ pub fn autofill_next_param(
     if let Some(param) = params.iter_mut().find(|param| param.1.is_none()) {
         param.1 = Some(event.linked_node);
         println!("Autofilled parameter '{}' from completed link", param.0);
+    } else if can_grow
+        && !params
+            .iter()
+            .any(|param| param.1 == Some(event.linked_node))
+    {
+        params.push(ParamValue("element", Some(event.linked_node)));
     }
 }
 

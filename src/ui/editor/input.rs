@@ -1,5 +1,6 @@
 //! Keyboard shortcuts, gesture state, and cursor feedback.
 use super::*;
+use bevy::picking::{hover::HoverMap, pointer::PointerId};
 
 pub(super) fn reset_gesture(mouse: Res<ButtonInput<MouseButton>>, mut editor: ResMut<Editor>) {
     if mouse.just_pressed(MouseButton::Left) {
@@ -80,8 +81,28 @@ pub(super) fn update_editor_cursor(
     )>,
     unfinished: Query<(), With<UnfinishedLink>>,
     cursors: Res<LinkCursors>,
+    hover: Option<Res<HoverMap>>,
+    histograms: Query<(), With<crate::data_vis::HistogramPlot>>,
+    parents: Query<&ChildOf>,
 ) {
     let (entity, w) = *window;
+    // Use picking so menus covering a histogram keep their normal cursor.
+    let over_histogram = hover
+        .as_ref()
+        .and_then(|hover| hover.get(&PointerId::Mouse))
+        .is_some_and(|hits| {
+            hits.keys().any(|&target| {
+                std::iter::once(target)
+                    .chain(parents.iter_ancestors(target))
+                    .any(|entity| histograms.contains(entity))
+            })
+        });
+    if w.cursor_position().is_some() && over_histogram {
+        commands
+            .entity(entity)
+            .insert(CursorIcon::System(SystemCursorIcon::Crosshair));
+        return;
+    }
     let over_panel = w
         .cursor_position()
         .is_some_and(|p| over_ui(p, &ui, w.scale_factor()));

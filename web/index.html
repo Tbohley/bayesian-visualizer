@@ -57,7 +57,7 @@
         loading.textContent =
           "currently the prototype requires a mouse and keyboard, please revisit this page on a laptop to try it out!";
       } else {
-        const buildVersion = "2026-12-02-1";
+        const buildVersion = "2026-12-02-2";
         import(`./bayesian_visualizer.js?v=${buildVersion}`)
           .then(({ default: init }) =>
             init({
